@@ -1,0 +1,908 @@
+namespace senjin.iso
+
+/// 2:1 dimetric isometric camera with smooth follow, zoom, screen shake,
+/// and exact bidirectional world <-> screen projection for mouse picking.
+/// World convention matches the rest of Senjin: `(x, z)` horizontal ground, `y` vertical elevation.
+@derive(Copy, Show)
+pub struct IsoCamera {
+    pub target_x: f32 = 0.0
+    pub target_z: f32 = 0.0
+    pub tile_w: f32 = 36.0
+    pub tile_h: f32 = 18.0
+    pub elev_h: f32 = 18.0
+    pub zoom: f32 = 1.0
+    pub target_zoom: f32 = 1.0
+    pub shake_time: f32 = 0.0
+    pub shake_mag: f32 = 0.0
+    pub shake_x: f32 = 0.0
+    pub shake_y: f32 = 0.0
+}
+
+pub fn IsoCamera.new(target_x: f32, target_z: f32) -> IsoCamera {
+    IsoCamera { target_x, target_z }
+}
+
+pub fn IsoCamera.adjust_zoom(mut cam: IsoCamera, wheel_delta: i32) {
+    if wheel_delta == 0 { return }
+    cam.target_zoom = senjin.math.clamp_f32(cam.target_zoom + wheel_delta.to_f32() * 0.12, 0.72, 1.48)
+}
+
+pub fn IsoCamera.trigger_shake(mut cam: IsoCamera, duration: f32, magnitude: f32) {
+    if magnitude >= cam.shake_mag || cam.shake_time <= 0.0 {
+        cam.shake_time = duration
+        cam.shake_mag = magnitude
+    }
+}
+
+pub fn IsoCamera.update_follow(
+    mut cam: IsoCamera,
+    mut rng: senjin.rand.Rng,
+    goal_x: f32,
+    goal_z: f32,
+    dt: f32,
+) {
+    let smooth = senjin.math.clamp_f32(dt * 8.5, 0.0, 1.0)
+    cam.target_x = std.f32.lerp(cam.target_x, goal_x, smooth)
+    cam.target_z = std.f32.lerp(cam.target_z, goal_z, smooth)
+    cam.zoom = std.f32.lerp(cam.zoom, cam.target_zoom, senjin.math.clamp_f32(dt * 10.0, 0.0, 1.0))
+
+    if cam.shake_time > 0.0 {
+        cam.shake_time -= dt
+        let amp = cam.shake_mag * senjin.math.clamp_f32(cam.shake_time * 5.0, 0.0, 1.0)
+        cam.shake_x = rng.range_f32(-amp, amp)
+        cam.shake_y = rng.range_f32(-amp, amp)
+        if cam.shake_time <= 0.0 {
+            cam.shake_time = 0.0
+            cam.shake_mag = 0.0
+            cam.shake_x = 0.0
+            cam.shake_y = 0.0
+        }
+    }
+}
+
+/// Projects 3D world position `(x, y=elev, z)` to floating-point screen coordinates.
+pub fn IsoCamera.world_to_screen(cam: IsoCamera, p: senjin.math.Vec3, vp_w: u32, vp_h: u32) -> senjin.math.Vec2 {
+    let half_w = cam.tile_w * cam.zoom * 0.5
+    let half_h = cam.tile_h * cam.zoom * 0.5
+    let elev = cam.elev_h * cam.zoom
+    let dx = p.x - cam.target_x
+    let dz = p.z - cam.target_z
+    senjin.math.Vec2 {
+        x: vp_w.to_f32() * 0.5 + (dx - dz) * half_w + cam.shake_x
+        y: vp_h.to_f32() * 0.5 + (dx + dz) * half_h - p.y * elev + cam.shake_y
+    }
+}
+
+/// Projects 3D world position `(x, y=elev, z)` to rounded integer screen pixel coordinates.
+pub fn IsoCamera.world_to_screen_i(cam: IsoCamera, p: senjin.math.Vec3, vp_w: u32, vp_h: u32) -> senjin.math.IVec2 {
+    let s = cam.world_to_screen(p, vp_w, vp_h)
+    senjin.math.IVec2 { x: s.x.round().to_i32(), y: s.y.round().to_i32() }
+}
+
+/// Exact analytical inverse: unprojects screen pixel `(sx, sy)` onto horizontal plane `y = ground_y`,
+/// returning `(world_x, world_z)` as `Vec2`.
+pub fn IsoCamera.screen_to_ground(
+    cam: IsoCamera,
+    sx: i32,
+    sy: i32,
+    ground_y: f32,
+    vp_w: u32,
+    vp_h: u32,
+) -> senjin.math.Vec2 {
+    let half_w = cam.tile_w * cam.zoom * 0.5
+    let half_h = cam.tile_h * cam.zoom * 0.5
+    let elev = cam.elev_h * cam.zoom
+    if half_w.abs() < 0.0001 || half_h.abs() < 0.0001 {
+        return senjin.math.Vec2.new(cam.target_x, cam.target_z)
+    }
+    let rx = (sx.to_f32() - vp_w.to_f32() * 0.5 - cam.shake_x) / half_w
+    let ry = (sy.to_f32() - vp_h.to_f32() * 0.5 - cam.shake_y + ground_y * elev) / half_h
+    let dx = (rx + ry) * 0.5
+    let dz = (ry - rx) * 0.5
+    senjin.math.Vec2 { x: cam.target_x + dx, y: cam.target_z + dz }
+}
+
+/// Returns integer tile coordinates `(tx, tz)` under screen pixel `(sx, sy)`.
+pub fn IsoCamera.screen_to_tile(
+    cam: IsoCamera,
+    sx: i32,
+    sy: i32,
+    ground_y: f32,
+    vp_w: u32,
+    vp_h: u32,
+) -> senjin.math.IVec2 {
+    let w = cam.screen_to_ground(sx, sy, ground_y, vp_w, vp_h)
+    senjin.math.IVec2 { x: w.x.floor().to_i32(), y: w.y.floor().to_i32() }
+}
+
+/// Converts screen-aligned WASD/Arrow axes (`input_x`: -1 left/+1 right, `input_y`: -1 up/+1 down)
+/// into a normalized isometric ground-plane direction `(dx, dz)`.
+pub fn wasd_to_iso_dir(input_x: f32, input_y: f32) -> senjin.math.Vec2 {
+    let wx = input_x + input_y
+    let wz = input_y - input_x
+    senjin.math.Vec2.new(wx, wz).normalized()
+}
+
+// Tile material IDs for `IsoMap`.
+pub const TILE_VOID: u8 = 0
+pub const TILE_STONE: u8 = 1
+pub const TILE_CARPET: u8 = 2
+pub const TILE_WATER: u8 = 3
+pub const TILE_OBSIDIAN: u8 = 4
+pub const TILE_MOSS: u8 = 5
+pub const TILE_WALL: u8 = 6
+pub const TILE_PILLAR: u8 = 7
+pub const TILE_EMBER: u8 = 8
+
+/// Multi-elevation isometric tile map with collision, exploration, and line-of-sight queries.
+pub struct IsoMap {
+    pub width: u32
+    pub height: u32
+    pub tiles: Vec<u8>
+    pub heights: Vec<f32>
+    pub solid: Vec<u8>
+    pub explored: Vec<u8>
+}
+
+pub fn IsoMap.new(width: u32, height: u32, fill_tile: u8) -> IsoMap {
+    let count = width.to_u64() * height.to_u64()
+    IsoMap {
+        width
+        height
+        tiles: Vec.filled<u8>(count, fill_tile)
+        heights: Vec.filled<f32>(count, 0.0)
+        solid: Vec.filled<u8>(count, 0)
+        explored: Vec.filled<u8>(count, 0)
+    }
+}
+
+pub fn IsoMap.in_bounds(map: IsoMap, x: i32, z: i32) -> bool {
+    x >= 0 && z >= 0 && x.to_u32() < map.width && z.to_u32() < map.height
+}
+
+pub fn IsoMap.get_tile(map: IsoMap, x: i32, z: i32) -> u8 {
+    if !map.in_bounds(x, z) { return TILE_VOID }
+    map.tiles[z.to_u64() * map.width.to_u64() + x.to_u64()]
+}
+
+pub fn IsoMap.get_height(map: IsoMap, x: i32, z: i32) -> f32 {
+    if !map.in_bounds(x, z) { return 0.0 }
+    map.heights[z.to_u64() * map.width.to_u64() + x.to_u64()]
+}
+
+pub fn IsoMap.is_solid(map: IsoMap, x: i32, z: i32) -> bool {
+    if !map.in_bounds(x, z) { return true }
+    map.solid[z.to_u64() * map.width.to_u64() + x.to_u64()] != 0
+}
+
+pub fn IsoMap.is_explored(map: IsoMap, x: i32, z: i32) -> bool {
+    if !map.in_bounds(x, z) { return false }
+    map.explored[z.to_u64() * map.width.to_u64() + x.to_u64()] != 0
+}
+
+pub fn IsoMap.set_cell(mut map: IsoMap, x: u32, z: u32, tile: u8, height: f32, is_solid: bool) {
+    if x >= map.width || z >= map.height { return }
+    let idx = z.to_u64() * map.width.to_u64() + x.to_u64()
+    map.tiles[idx] = tile
+    map.heights[idx] = height
+    map.solid[idx] = if is_solid { 1 } else { 0 }
+}
+
+pub fn IsoMap.mark_explored_radius(mut map: IsoMap, cx: f32, cz: f32, radius: i32) {
+    let tx0 = senjin.math.clamp_i32(cx.floor().to_i32() - radius, 0, map.width.to_i32() - 1)
+    let tx1 = senjin.math.clamp_i32(cx.floor().to_i32() + radius, 0, map.width.to_i32() - 1)
+    let tz0 = senjin.math.clamp_i32(cz.floor().to_i32() - radius, 0, map.height.to_i32() - 1)
+    let tz1 = senjin.math.clamp_i32(cz.floor().to_i32() + radius, 0, map.height.to_i32() - 1)
+    let r2 = (radius * radius).to_f32()
+    let tz = tz0
+    while tz <= tz1 {
+        let tx = tx0
+        while tx <= tx1 {
+            let dx = tx.to_f32() + 0.5 - cx
+            let dz = tz.to_f32() + 0.5 - cz
+            if dx * dx + dz * dz <= r2 {
+                map.explored[tz.to_u64() * map.width.to_u64() + tx.to_u64()] = 1
+            }
+            tx += 1
+        }
+        tz += 1
+    }
+}
+
+priv fn circle_hits_solid(map: IsoMap, pos: senjin.math.Vec2, radius: f32) -> bool {
+    let min_x = (pos.x - radius).floor().to_i32()
+    let max_x = (pos.x + radius).floor().to_i32()
+    let min_z = (pos.y - radius).floor().to_i32()
+    let max_z = (pos.y + radius).floor().to_i32()
+    let tz = min_z
+    while tz <= max_z {
+        let tx = min_x
+        while tx <= max_x {
+            if map.is_solid(tx, tz) {
+                return true
+            }
+            tx += 1
+        }
+        tz += 1
+    }
+    false
+}
+
+/// Axis-separated sliding circle collision on the `(x, z)` ground plane.
+pub fn IsoMap.try_move(
+    map: IsoMap,
+    pos: senjin.math.Vec2,
+    delta: senjin.math.Vec2,
+    radius: f32,
+) -> senjin.math.Vec2 {
+    let next = pos
+    let try_x = senjin.math.Vec2.new(next.x + delta.x, next.y)
+    if !circle_hits_solid(map, try_x, radius) {
+        next.x = try_x.x
+    }
+    let try_z = senjin.math.Vec2.new(next.x, next.y + delta.y)
+    if !circle_hits_solid(map, try_z, radius) {
+        next.y = try_z.y
+    }
+    next
+}
+
+/// Simple sampled line-of-sight check (blocks only on tall walls/pillars, not water/moats).
+pub fn IsoMap.has_line_of_sight(map: IsoMap, a: senjin.math.Vec2, b: senjin.math.Vec2) -> bool {
+    let d = a.dist(b)
+    if d < 0.25 { return true }
+    let steps = senjin.math.clamp_i32((d * 4.0).ceil().to_i32(), 1, 64)
+    let i: i32 = 1
+    while i < steps {
+        let t = i.to_f32() / steps.to_f32()
+        let wx = std.f32.lerp(a.x, b.x, t)
+        let wz = std.f32.lerp(a.y, b.y, t)
+        let tx = wx.floor().to_i32()
+        let tz = wz.floor().to_i32()
+        let tile = map.get_tile(tx, tz)
+        if tile == TILE_WALL || tile == TILE_PILLAR || tile == TILE_VOID {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+/// Depth-sortable isometric entity/prop sprite anchored at bottom-center `pos = (x, elev, z)`.
+@derive(Copy, Show)
+pub struct IsoSpriteItem {
+    pub pos: senjin.math.Vec3
+    pub sprite_id: u32
+    pub world_w: f32
+    pub world_h: f32
+    pub flip_x: bool = false
+    pub flash_t: f32 = 0.0
+    pub fullbright: bool = false
+    pub shadow_radius: f32 = 0.36
+    pub hp_ratio: f32 = -1.0
+    pub opacity: u8 = 255
+    pub depth_bias: f32 = 0.0
+}
+
+@overflow(wrap)
+priv fn iso_hash(x: i32, z: i32) -> u32 {
+    let h = (x.to_u32() * 374761393u32) ^ (z.to_u32() * 668265263u32)
+    (h ^ (h >> 13)) * 1274126177u32
+}
+
+priv fn sample_floor_texel(tile: u8, tx: i32, tz: i32, u: f32, v: f32, time: f32) -> senjin.color.Color {
+    let pu = senjin.math.clamp_i32((u * 12.0).to_i32(), 0, 11)
+    let pv = senjin.math.clamp_i32((v * 12.0).to_i32(), 0, 11)
+    let h = iso_hash(tx * 16 + pu, tz * 16 + pv)
+
+    match tile {
+        // 1: Ancient Crypt Flagstone
+        1 => {
+            let seam = pu == 0 || pv == 0 || (pv == 6 && ((tx + tz) & 1) == 0)
+            let bevel = (pu == 1 && pv > 0) || (pv == 1 && pu > 0)
+            if seam {
+                senjin.color.rgb(42, 46, 58)
+            } else if bevel {
+                senjin.color.rgb(112, 116, 134)
+            } else {
+                let tone = ((iso_hash(tx, tz) & 7).to_i32() - 3) * 4 + (h & 3).to_i32() * 3
+                senjin.color.rgb(
+                    senjin.math.clamp_i32(84 + tone, 54, 128).to_u8(),
+                    senjin.math.clamp_i32(88 + tone, 58, 132).to_u8(),
+                    senjin.math.clamp_i32(102 + tone, 68, 148).to_u8(),
+                )
+            }
+        },
+        // 2: Ornate Crimson Carpet Runner
+        2 => {
+            let border = pu == 0 || pu == 11 || pv == 0 || pv == 11
+            let gold = pu == 1 || pu == 10 || pv == 1 || pv == 10
+            let motif = ((pu + pv) == 11 || pu == pv) && pu >= 3 && pu <= 8
+            if border {
+                senjin.color.rgb(74, 24, 30)
+            } else if gold {
+                senjin.color.rgb(206, 166, 68)
+            } else if motif {
+                senjin.color.rgb(164, 48, 56)
+            } else {
+                let weave = (h & 3).to_i32() * 4
+                senjin.color.rgb((128 + weave).to_u8(), (34 + weave / 2).to_u8(), (42 + weave / 2).to_u8())
+            }
+        },
+        // 3: Sunken Arcane Cistern Water
+        3 => {
+            let wave = ((tx.to_f32() + u) * 2.8 + (tz.to_f32() + v) * 2.2 + time * 2.6).sin()
+            let glint = wave > 0.68 && ((pu + pv) % 3 == 0)
+            let edge = pu == 0 || pv == 0
+            if edge {
+                senjin.color.rgb(34, 72, 108)
+            } else if glint {
+                senjin.color.rgb(148, 224, 248)
+            } else {
+                senjin.color.rgb(44, 102, 152)
+            }
+        },
+        // 4: Boss Throne Runic Obsidian Dais
+        4 => {
+            let border = pu == 0 || pv == 0 || pu == 11 || pv == 11
+            let rune = (pu == 5 || pu == 6 || pv == 5 || pv == 6) && ((tx + tz) % 2 == 0) && pu >= 3 && pu <= 8 && pv >= 3 && pv <= 8
+            if border {
+                senjin.color.rgb(34, 30, 44)
+            } else if rune {
+                let pulse = 0.72 + 0.28 * (time * 3.5 + (tx + tz).to_f32()).sin()
+                senjin.color.rgb(
+                    (236.0 * pulse).to_u8(),
+                    (118.0 * pulse).to_u8(),
+                    (46.0 * pulse).to_u8(),
+                )
+            } else {
+                let grain = (h & 3).to_i32() * 4
+                senjin.color.rgb((54 + grain).to_u8(), (48 + grain).to_u8(), (68 + grain).to_u8())
+            }
+        },
+        // 5: Mossy Dungeon Courtyard
+        5 => {
+            let seam = pu == 0 || pv == 0
+            let moss = (h & 7) < 3 && (pu < 4 || pv > 7)
+            if seam {
+                senjin.color.rgb(38, 48, 44)
+            } else if moss {
+                senjin.color.rgb(66, 118, 72)
+            } else {
+                let grain = (h & 3).to_i32() * 4
+                senjin.color.rgb((82 + grain).to_u8(), (92 + grain).to_u8(), (96 + grain).to_u8())
+            }
+        },
+        // 8: Glowing Ember Vent / Lava Fissure
+        8 => {
+            let crack = (pu == 5 || pu == 6) || (pv == 5 && pu > 2 && pu < 9)
+            if crack {
+                let glow = 0.78 + 0.22 * (time * 5.0 + tx.to_f32()).sin()
+                senjin.color.rgb(255, (148.0 * glow).to_u8(), (42.0 * glow).to_u8())
+            } else {
+                senjin.color.rgb(46, 36, 40)
+            }
+        },
+        _ => senjin.color.rgb(72, 74, 86),
+    }
+}
+
+priv fn lerp_light(a: senjin.lighting.LightRgb, b: senjin.lighting.LightRgb, t: f32) -> senjin.lighting.LightRgb {
+    senjin.lighting.LightRgb {
+        r: std.f32.lerp(a.r, b.r, t)
+        g: std.f32.lerp(a.g, b.g, t)
+        b: std.f32.lerp(a.b, b.b, t)
+    }
+}
+
+/// Rasterizes a textured, 4-corner dynamically lit isometric diamond at `(tx, elev, tz)`.
+priv fn draw_lit_diamond(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: IsoCamera,
+    tx: i32,
+    tz: i32,
+    elev: f32,
+    tile: u8,
+    env: senjin.lighting.LightEnv,
+    time: f32,
+    opacity: u8,
+) {
+    let half_w = cam.tile_w * cam.zoom * 0.5
+    let half_h = cam.tile_h * cam.zoom * 0.5
+    if half_w < 1.0 || half_h < 1.0 { return }
+
+    let p_n = cam.world_to_screen(senjin.math.Vec3.new(tx.to_f32(), elev, tz.to_f32()), fb.width, fb.height)
+    let min_x = senjin.math.clamp_i32((p_n.x - half_w).floor().to_i32(), 0, fb.width.to_i32() - 1)
+    let max_x = senjin.math.clamp_i32((p_n.x + half_w).ceil().to_i32(), 0, fb.width.to_i32() - 1)
+    let min_y = senjin.math.clamp_i32(p_n.y.floor().to_i32(), 0, fb.height.to_i32() - 1)
+    let max_y = senjin.math.clamp_i32((p_n.y + half_h * 2.0).ceil().to_i32(), 0, fb.height.to_i32() - 1)
+    if min_x > max_x || min_y > max_y { return }
+
+    // 4-corner dynamic light samples for smooth circular torchlight pools across tiles
+    let l00 = senjin.lighting.sample_point(env, senjin.math.Vec3.new(tx.to_f32(), elev + 0.1, tz.to_f32()))
+    let l10 = senjin.lighting.sample_point(env, senjin.math.Vec3.new((tx + 1).to_f32(), elev + 0.1, tz.to_f32()))
+    let l01 = senjin.lighting.sample_point(env, senjin.math.Vec3.new(tx.to_f32(), elev + 0.1, (tz + 1).to_f32()))
+    let l11 = senjin.lighting.sample_point(env, senjin.math.Vec3.new((tx + 1).to_f32(), elev + 0.1, (tz + 1).to_f32()))
+
+    let inv_hw = 1.0 / half_w
+    let inv_hh = 1.0 / half_h
+    let stride = fb.width.to_u64()
+    let is_emissive = tile == TILE_EMBER
+
+    let py = min_y
+    while py <= max_y {
+        let ry = (py.to_f32() + 0.5 - p_n.y) * inv_hh
+        let row = py.to_u64() * stride
+        let px = min_x
+        while px <= max_x {
+            let rx = (px.to_f32() + 0.5 - p_n.x) * inv_hw
+            let u = (rx + ry) * 0.5
+            let v = (ry - rx) * 0.5
+            if u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0 {
+                let albedo = sample_floor_texel(tile, tx, tz, u, v, time)
+                let final_c = if is_emissive {
+                    albedo.with_alpha(opacity)
+                } else {
+                    let lt = lerp_light(l00, l10, u)
+                    let lb = lerp_light(l01, l11, u)
+                    let light = lerp_light(lt, lb, v)
+                    senjin.lighting.shade_color(albedo, light, env.fog_color, 0.0).with_alpha(opacity)
+                }
+                if opacity == 255 {
+                    fb.pixels[row + px.to_u64()] = final_c.to_argb()
+                } else {
+                    let idx = row + px.to_u64()
+                    fb.pixels[idx] = senjin.color.blend_argb(fb.pixels[idx], final_c)
+                }
+            }
+            px += 1
+        }
+        py += 1
+    }
+}
+
+/// Draws an extruded 3D isometric wall or pillar block with textured masonry side faces and dynamic lighting.
+pub fn draw_iso_block(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: IsoCamera,
+    tx: i32,
+    tz: i32,
+    base_y: f32,
+    height: f32,
+    tile: u8,
+    env: senjin.lighting.LightEnv,
+    opacity: u8,
+) {
+    if height <= 0.02 || opacity == 0 { return }
+    let fx = tx.to_f32()
+    let fz = tz.to_f32()
+    let top_y = base_y + height
+
+    let tn = cam.world_to_screen_i(senjin.math.Vec3.new(fx, top_y, fz), fb.width, fb.height)
+    let te = cam.world_to_screen_i(senjin.math.Vec3.new(fx + 1.0, top_y, fz), fb.width, fb.height)
+    let ts = cam.world_to_screen_i(senjin.math.Vec3.new(fx + 1.0, top_y, fz + 1.0), fb.width, fb.height)
+    let tw = cam.world_to_screen_i(senjin.math.Vec3.new(fx, top_y, fz + 1.0), fb.width, fb.height)
+
+    let be = cam.world_to_screen_i(senjin.math.Vec3.new(fx + 1.0, base_y, fz), fb.width, fb.height)
+    let bs = cam.world_to_screen_i(senjin.math.Vec3.new(fx + 1.0, base_y, fz + 1.0), fb.width, fb.height)
+    let bw = cam.world_to_screen_i(senjin.math.Vec3.new(fx, base_y, fz + 1.0), fb.width, fb.height)
+
+    // Sample dynamic lighting on top, SW, and SE faces (softly capped to preserve 3-face shading contrast)
+    let raw_top = senjin.lighting.sample_point(env, senjin.math.Vec3.new(fx + 0.5, top_y + 0.2, fz + 0.5))
+    let raw_sw = senjin.lighting.sample_point(env, senjin.math.Vec3.new(fx + 0.4, base_y + height * 0.5, fz + 1.15))
+    let raw_se = senjin.lighting.sample_point(env, senjin.math.Vec3.new(fx + 1.15, base_y + height * 0.5, fz + 0.4))
+    let l_top = senjin.lighting.LightRgb {
+        r: senjin.math.clamp_f32(raw_top.r, 0.0, 1.38)
+        g: senjin.math.clamp_f32(raw_top.g, 0.0, 1.38)
+        b: senjin.math.clamp_f32(raw_top.b, 0.0, 1.38)
+    }
+    let l_sw = senjin.lighting.LightRgb {
+        r: senjin.math.clamp_f32(raw_sw.r, 0.0, 1.35)
+        g: senjin.math.clamp_f32(raw_sw.g, 0.0, 1.35)
+        b: senjin.math.clamp_f32(raw_sw.b, 0.0, 1.35)
+    }
+    let l_se = senjin.lighting.LightRgb {
+        r: senjin.math.clamp_f32(raw_se.r, 0.0, 1.30)
+        g: senjin.math.clamp_f32(raw_se.g, 0.0, 1.30)
+        b: senjin.math.clamp_f32(raw_se.b, 0.0, 1.30)
+    }
+
+    let top_base = match tile {
+        7 => senjin.color.rgb(168, 154, 118),
+        4 => senjin.color.rgb(66, 58, 82),
+        _ => senjin.color.rgb(112, 116, 134),
+    }
+    let sw_base = match tile {
+        7 => senjin.color.rgb(122, 114, 96),
+        4 => senjin.color.rgb(48, 42, 62),
+        _ => senjin.color.rgb(86, 90, 108),
+    }
+    let se_base = match tile {
+        7 => senjin.color.rgb(92, 86, 76),
+        4 => senjin.color.rgb(34, 30, 46),
+        _ => senjin.color.rgb(64, 68, 84),
+    }
+
+    let c_top = senjin.lighting.shade_color(top_base, l_top, env.fog_color, 0.0).with_alpha(opacity)
+    let c_sw = senjin.lighting.shade_color(sw_base, l_sw, env.fog_color, 0.0).with_alpha(opacity)
+    let c_se = senjin.lighting.shade_color(se_base, l_se, env.fog_color, 0.0).with_alpha(opacity)
+    let c_edge = senjin.lighting.shade_color(senjin.color.rgb(154, 158, 178), l_top, env.fog_color, 0.0).with_alpha(opacity)
+    let c_mortar = senjin.lighting.shade_color(senjin.color.rgb(34, 36, 48), l_sw, env.fog_color, 0.0).with_alpha(opacity)
+
+    // Left (SW) vertical face
+    senjin.render2d.fill_triangle(mut fb, tw.x, tw.y, ts.x, ts.y, bs.x, bs.y, c_sw)
+    senjin.render2d.fill_triangle(mut fb, tw.x, tw.y, bs.x, bs.y, bw.x, bw.y, c_sw)
+
+    // Right (SE) vertical face
+    senjin.render2d.fill_triangle(mut fb, ts.x, ts.y, te.x, te.y, be.x, be.y, c_se)
+    senjin.render2d.fill_triangle(mut fb, ts.x, ts.y, be.x, be.y, bs.x, bs.y, c_se)
+
+    // Top face
+    senjin.render2d.fill_triangle(mut fb, tn.x, tn.y, te.x, te.y, ts.x, ts.y, c_top)
+    senjin.render2d.fill_triangle(mut fb, tn.x, tn.y, ts.x, ts.y, tw.x, tw.y, c_top)
+
+    // Architectural brick course lines & gold trim on pillars for crisp 3D depth
+    if height >= 0.8 {
+        let mid_y = base_y + height * 0.5
+        let mw = cam.world_to_screen_i(senjin.math.Vec3.new(fx, mid_y, fz + 1.0), fb.width, fb.height)
+        let ms = cam.world_to_screen_i(senjin.math.Vec3.new(fx + 1.0, mid_y, fz + 1.0), fb.width, fb.height)
+        let me = cam.world_to_screen_i(senjin.math.Vec3.new(fx + 1.0, mid_y, fz), fb.width, fb.height)
+        senjin.render2d.draw_line(mut fb, mw.x, mw.y, ms.x, ms.y, c_mortar)
+        senjin.render2d.draw_line(mut fb, ms.x, ms.y, me.x, me.y, c_mortar)
+
+        if tile == TILE_PILLAR {
+            let trim_c = senjin.lighting.shade_color(senjin.color.rgb(228, 186, 78), l_top, env.fog_color, 0.0).with_alpha(opacity)
+            senjin.render2d.draw_line(mut fb, tw.x, tw.y + 1, ts.x, ts.y + 1, trim_c)
+            senjin.render2d.draw_line(mut fb, ts.x, ts.y + 1, te.x, te.y + 1, trim_c)
+        }
+    }
+
+    // Crisp rim highlight along top front edges
+    senjin.render2d.draw_line(mut fb, tn.x, tn.y, te.x, te.y, c_edge)
+    senjin.render2d.draw_line(mut fb, tn.x, tn.y, tw.x, tw.y, c_edge)
+    senjin.render2d.draw_line(mut fb, ts.x, ts.y, bs.x, bs.y, c_mortar)
+}
+
+/// Pass 1: Clears backdrop and renders all visible walkable / recessed / low-dais floor tiles back-to-front.
+pub fn render_iso_floor(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: IsoCamera,
+    map: IsoMap,
+    env: senjin.lighting.LightEnv,
+    time: f32,
+) {
+    // Deep crypt abyss background
+    fb.clear(senjin.color.rgb(12, 12, 20))
+
+    // Estimate visible tile bounds around camera target
+    let span = senjin.math.clamp_i32((15.0 / cam.zoom).ceil().to_i32(), 10, 24)
+    let cx = cam.target_x.floor().to_i32()
+    let cz = cam.target_z.floor().to_i32()
+    let min_x = senjin.math.clamp_i32(cx - span, 0, map.width.to_i32() - 1)
+    let max_x = senjin.math.clamp_i32(cx + span, 0, map.width.to_i32() - 1)
+    let min_z = senjin.math.clamp_i32(cz - span, 0, map.height.to_i32() - 1)
+    let max_z = senjin.math.clamp_i32(cz + span, 0, map.height.to_i32() - 1)
+
+    // Iterate back-to-front by isometric diagonal `d = tx + tz`
+    let min_d = min_x + min_z
+    let max_d = max_x + max_z
+    let d = min_d
+    while d <= max_d {
+        let tx = min_x
+        while tx <= max_x {
+            let tz = d - tx
+            if tz >= min_z && tz <= max_z {
+                let tile = map.get_tile(tx, tz)
+                if tile != TILE_VOID && tile != TILE_WALL && tile != TILE_PILLAR {
+                    let h = map.get_height(tx, tz)
+                    // Raised dais tiles get a short stone step skirt underneath
+                    if h > 0.05 {
+                        draw_iso_block(mut fb, cam, tx, tz, 0.0, h, tile, env, 255)
+                    }
+                    draw_lit_diamond(mut fb, cam, tx, tz, h, tile, env, time, 255)
+                }
+            }
+            tx += 1
+        }
+        d += 1
+    }
+}
+
+/// Draws a glowing isometric diamond outline on tile `(tx, tz)` (hover cursor / AoE cell).
+pub fn draw_iso_tile_outline(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: IsoCamera,
+    tx: i32,
+    tz: i32,
+    elev: f32,
+    color: senjin.color.Color,
+) {
+    let fx = tx.to_f32()
+    let fz = tz.to_f32()
+    let pn = cam.world_to_screen_i(senjin.math.Vec3.new(fx, elev, fz), fb.width, fb.height)
+    let pe = cam.world_to_screen_i(senjin.math.Vec3.new(fx + 1.0, elev, fz), fb.width, fb.height)
+    let ps = cam.world_to_screen_i(senjin.math.Vec3.new(fx + 1.0, elev, fz + 1.0), fb.width, fb.height)
+    let pw = cam.world_to_screen_i(senjin.math.Vec3.new(fx, elev, fz + 1.0), fb.width, fb.height)
+    senjin.render2d.draw_line(mut fb, pn.x, pn.y, pe.x, pe.y, color)
+    senjin.render2d.draw_line(mut fb, pe.x, pe.y, ps.x, ps.y, color)
+    senjin.render2d.draw_line(mut fb, ps.x, ps.y, pw.x, pw.y, color)
+    senjin.render2d.draw_line(mut fb, pw.x, pw.y, pn.x, pn.y, color)
+}
+
+/// Draws a circle projected onto the isometric ground plane (target ring, move ping, AoE telegraph).
+pub fn draw_iso_ring(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: IsoCamera,
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    radius: f32,
+    segments: i32,
+    color: senjin.color.Color,
+) {
+    if segments < 6 || radius <= 0.02 { return }
+    let step = std.f32.TAU / segments.to_f32()
+    let i: i32 = 0
+    while i < segments {
+        let a0 = i.to_f32() * step
+        let a1 = (i + 1).to_f32() * step
+        let sc0 = a0.sin_cos()
+        let sc1 = a1.sin_cos()
+        let p0 = cam.world_to_screen_i(
+            senjin.math.Vec3.new(wx + sc0.1 * radius, wy, wz + sc0.0 * radius),
+            fb.width,
+            fb.height,
+        )
+        let p1 = cam.world_to_screen_i(
+            senjin.math.Vec3.new(wx + sc1.1 * radius, wy, wz + sc1.0 * radius),
+            fb.width,
+            fb.height,
+        )
+        senjin.render2d.draw_line(mut fb, p0.x, p0.y, p1.x, p1.y, color)
+        i += 1
+    }
+}
+
+/// Draws a filled translucent isometric ground circle (boss slam telegraph / frost zone).
+pub fn fill_iso_circle(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: IsoCamera,
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    radius: f32,
+    color: senjin.color.Color,
+) {
+    let center = cam.world_to_screen_i(senjin.math.Vec3.new(wx, wy, wz), fb.width, fb.height)
+    let rx = (radius * cam.tile_w * cam.zoom * 0.707).round().to_i32()
+    let ry = (radius * cam.tile_h * cam.zoom * 0.707).round().to_i32()
+    if rx >= 2 && ry >= 1 {
+        senjin.render2d.fill_ellipse(mut fb, center.x, center.y, rx, ry, color)
+    }
+}
+
+/// Draws a sweeping directional melee slash arc on the isometric ground plane aimed at `aim_angle`.
+pub fn draw_iso_slash_arc(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: IsoCamera,
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    aim_angle: f32,
+    half_arc: f32,
+    inner_r: f32,
+    outer_r: f32,
+    outer_color: senjin.color.Color,
+    core_color: senjin.color.Color,
+) {
+    let segs: i32 = 10
+    let start_a = aim_angle - half_arc
+    let step = (half_arc * 2.0) / segs.to_f32()
+    let i: i32 = 0
+    while i < segs {
+        let a0 = start_a + i.to_f32() * step
+        let a1 = start_a + (i + 1).to_f32() * step
+        let sc0 = a0.sin_cos()
+        let sc1 = a1.sin_cos()
+        let o0 = cam.world_to_screen_i(senjin.math.Vec3.new(wx + sc0.1 * outer_r, wy, wz + sc0.0 * outer_r), fb.width, fb.height)
+        let o1 = cam.world_to_screen_i(senjin.math.Vec3.new(wx + sc1.1 * outer_r, wy, wz + sc1.0 * outer_r), fb.width, fb.height)
+        let i0 = cam.world_to_screen_i(senjin.math.Vec3.new(wx + sc0.1 * inner_r, wy, wz + sc0.0 * inner_r), fb.width, fb.height)
+        let i1 = cam.world_to_screen_i(senjin.math.Vec3.new(wx + sc1.1 * inner_r, wy, wz + sc1.0 * inner_r), fb.width, fb.height)
+        senjin.render2d.fill_triangle(mut fb, i0.x, i0.y, o0.x, o0.y, o1.x, o1.y, outer_color)
+        senjin.render2d.fill_triangle(mut fb, i0.x, i0.y, o1.x, o1.y, i1.x, i1.y, outer_color)
+        senjin.render2d.draw_line(mut fb, o0.x, o0.y, o1.x, o1.y, core_color)
+        i += 1
+    }
+}
+
+/// Internal draw command unifying extruded wall/pillar blocks and entity billboards in one depth sort.
+@derive(Copy)
+priv struct IsoDrawable {
+    is_block: bool
+    depth: f32
+    tx: i32
+    tz: i32
+    item_idx: u64
+}
+
+/// Pass 2: Depth-sorts all visible extruded walls/pillars AND entity sprites together by `x + z`,
+/// automatically fading foreground walls that directly occlude `(focus_x, focus_z)` (the hero).
+pub fn render_iso_solids_and_sprites(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: IsoCamera,
+    map: IsoMap,
+    items: [IsoSpriteItem],
+    sprites: [senjin.render2d.Sprite],
+    env: senjin.lighting.LightEnv,
+    focus_x: f32,
+    focus_z: f32,
+) {
+    let queue: Vec<IsoDrawable> = []
+
+    let span = senjin.math.clamp_i32((15.0 / cam.zoom).ceil().to_i32(), 10, 24)
+    let cx = cam.target_x.floor().to_i32()
+    let cz = cam.target_z.floor().to_i32()
+    let min_x = senjin.math.clamp_i32(cx - span, 0, map.width.to_i32() - 1)
+    let max_x = senjin.math.clamp_i32(cx + span, 0, map.width.to_i32() - 1)
+    let min_z = senjin.math.clamp_i32(cz - span, 0, map.height.to_i32() - 1)
+    let max_z = senjin.math.clamp_i32(cz + span, 0, map.height.to_i32() - 1)
+
+    let tz = min_z
+    while tz <= max_z {
+        let tx = min_x
+        while tx <= max_x {
+            let tile = map.get_tile(tx, tz)
+            if tile == TILE_WALL || tile == TILE_PILLAR {
+                queue.push(IsoDrawable {
+                    is_block: true
+                    depth: (tx + tz).to_f32() + 1.05
+                    tx
+                    tz
+                    item_idx: 0
+                })
+            }
+            tx += 1
+        }
+        tz += 1
+    }
+
+    for i in 0..items.len() {
+        let it = items[i]
+        queue.push(IsoDrawable {
+            is_block: false
+            depth: it.pos.x + it.pos.z + it.depth_bias
+            tx: 0
+            tz: 0
+            item_idx: i
+        })
+    }
+
+    // Insertion sort ascending by isometric depth (back -> front painter's order)
+    let i: u64 = 1
+    while i < queue.len() {
+        let key = queue[i]
+        let j = i
+        while j > 0 && queue[j - 1].depth > key.depth {
+            queue[j] = queue[j - 1]
+            j -= 1
+        }
+        queue[j] = key
+        i += 1
+    }
+
+    let unit_px = cam.tile_h * cam.zoom * 1.15
+    for d in queue {
+        if d.is_block {
+            let tile = map.get_tile(d.tx, d.tz)
+            let h = map.get_height(d.tx, d.tz)
+            // Classic ARPG foreground wall transparency when directly south of the hero
+            let wx = d.tx.to_f32() + 0.5
+            let wz = d.tz.to_f32() + 0.5
+            let dx = wx - focus_x
+            let dz = wz - focus_z
+            let in_front = (dx + dz) > 0.35 && (dx + dz) < 3.6 && (dx - dz).abs() < 1.55
+            let opacity: u8 = if in_front { 96 } else { 255 }
+            draw_iso_block(mut fb, cam, d.tx, d.tz, 0.0, h, tile, env, opacity)
+        } else {
+            let item = items[d.item_idx]
+            let sp_idx = item.sprite_id.to_u64()
+            if sp_idx >= sprites.len() { continue }
+
+            let screen = cam.world_to_screen(item.pos, fb.width, fb.height)
+            let sx = screen.x.round().to_i32()
+            let sy = screen.y.round().to_i32()
+
+            // Grounded drop shadow at floor elevation underneath the sprite
+            if item.shadow_radius > 0.01 {
+                let gnd_y = map.get_height(item.pos.x.floor().to_i32(), item.pos.z.floor().to_i32())
+                let gnd = cam.world_to_screen_i(senjin.math.Vec3.new(item.pos.x, gnd_y, item.pos.z), fb.width, fb.height)
+                let rx = (item.shadow_radius * cam.tile_w * cam.zoom * 0.52).round().to_i32()
+                let ry = (item.shadow_radius * cam.tile_h * cam.zoom * 0.52).round().to_i32()
+                if rx >= 2 && ry >= 1 {
+                    senjin.render2d.fill_ellipse(
+                        mut fb,
+                        gnd.x,
+                        gnd.y,
+                        rx,
+                        ry,
+                        senjin.color.rgba(8, 8, 16, 132),
+                    )
+                }
+            }
+
+            let dst_w = (item.world_w * unit_px).round().to_i32()
+            let dst_h = (item.world_h * unit_px).round().to_i32()
+            let dst_x = sx - dst_w / 2
+            let dst_y = sy - dst_h
+
+            let light = if item.fullbright {
+                senjin.lighting.LightRgb { r: 1.2, g: 1.2, b: 1.2 }
+            } else {
+                let sample_p = senjin.math.Vec3.new(item.pos.x, item.pos.y + 0.55, item.pos.z)
+                senjin.lighting.sample_point(env, sample_p)
+            }
+
+            senjin.render2d.blit_sprite_hd2d(
+                mut fb,
+                sprites[sp_idx],
+                dst_x,
+                dst_y,
+                dst_w,
+                dst_h,
+                item.flip_x,
+                light,
+                env.fog_color,
+                0.0,
+                item.flash_t,
+                item.opacity,
+            )
+
+            // Optional mini HP bar above damaged monsters
+            if item.hp_ratio >= 0.0 && item.hp_ratio < 0.999 && dst_w >= 8 {
+                let bar_w = senjin.math.clamp_i32(dst_w, 12, 28)
+                let bx = sx - bar_w / 2
+                let by = dst_y - 5
+                let fill_w = (bar_w.to_f32() * senjin.math.clamp_f32(item.hp_ratio, 0.0, 1.0)).round().to_i32()
+                senjin.render2d.fill_rect(mut fb, bx - 1, by - 1, bar_w + 2, 4, senjin.color.rgba(10, 10, 16, 220))
+                senjin.render2d.fill_rect(mut fb, bx, by, fill_w, 2, senjin.color.rgb(232, 62, 62))
+            }
+        }
+    }
+}
+
+/// Pass 3: Renders 3D particles and floating combat text through `IsoCamera`.
+pub fn render_iso_particles(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: IsoCamera,
+    ps: senjin.particles.ParticleSystem,
+) {
+    let unit_px = cam.tile_h * cam.zoom
+    for p in ps.particles {
+        let scr = cam.world_to_screen_i(p.pos, fb.width, fb.height)
+        let r = senjin.math.clamp_i32((p.size * unit_px * 0.55).round().to_i32(), 1, 2)
+        let c = p.current_color()
+        if p.additive {
+            let ac = c.scale_rgb(0.52)
+            let py = scr.y - r
+            while py <= scr.y + r {
+                let px = scr.x - r
+                while px <= scr.x + r {
+                    fb.add_pixel(px, py, ac)
+                    px += 1
+                }
+                py += 1
+            }
+        } else {
+            senjin.render2d.fill_rect(mut fb, scr.x - r, scr.y - r, r * 2 + 1, r * 2 + 1, c)
+        }
+    }
+
+    for ft in ps.texts {
+        let scr = cam.world_to_screen_i(ft.pos, fb.width, fb.height)
+        let tw = senjin.font.measure_text_width(ft.text, ft.scale)
+        let tx = scr.x - tw / 2
+        let ty = scr.y
+        senjin.font.draw_text(mut fb, tx + 1, ty + 1, ft.text, ft.scale, senjin.color.rgba(8, 8, 14, 230))
+        senjin.font.draw_text(mut fb, tx, ty, ft.text, ft.scale, ft.color)
+    }
+}

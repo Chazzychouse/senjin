@@ -1,0 +1,180 @@
+namespace senjin.math
+
+/// 2D floating-point vector.
+@derive(Copy, Eq, Show)
+pub struct Vec2 {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+/// 3D floating-point vector (used for 2.5D heights and lighting).
+@derive(Copy, Eq, Show)
+pub struct Vec3 {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+}
+
+/// 2D integer vector for screen coordinates and tile indices.
+@derive(Copy, Eq, Show)
+pub struct IVec2 {
+    pub x: i32 = 0
+    pub y: i32 = 0
+}
+
+/// Axis-aligned 2D rectangle in float coordinates.
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+pub fn Vec2.new(x: f32, y: f32) -> Vec2 {
+    Vec2 { x, y }
+}
+
+pub fn Vec2.zero() -> Vec2 {
+    Vec2 { x: 0.0, y: 0.0 }
+}
+
+pub fn Vec2.from_angle(rad: f32) -> Vec2 {
+    let sc = rad.sin_cos()
+    Vec2 { x: sc.1, y: sc.0 }
+}
+
+pub fn Vec2.add(a: Vec2, b: Vec2) -> Vec2 {
+    Vec2 { x: a.x + b.x, y: a.y + b.y }
+}
+
+pub fn Vec2.sub(a: Vec2, b: Vec2) -> Vec2 {
+    Vec2 { x: a.x - b.x, y: a.y - b.y }
+}
+
+pub fn Vec2.scale(v: Vec2, s: f32) -> Vec2 {
+    Vec2 { x: v.x * s, y: v.y * s }
+}
+
+pub fn Vec2.dot(a: Vec2, b: Vec2) -> f32 {
+    a.x * b.x + a.y * b.y
+}
+
+pub fn Vec2.cross(a: Vec2, b: Vec2) -> f32 {
+    a.x * b.y - a.y * b.x
+}
+
+pub fn Vec2.len_sq(v: Vec2) -> f32 {
+    v.x * v.x + v.y * v.y
+}
+
+pub fn Vec2.len(v: Vec2) -> f32 {
+    v.len_sq().sqrt()
+}
+
+pub fn Vec2.normalized(v: Vec2) -> Vec2 {
+    let l = v.len()
+    if l > 0.000001 {
+        Vec2 { x: v.x / l, y: v.y / l }
+    } else {
+        Vec2.zero()
+    }
+}
+
+pub fn Vec2.perp(v: Vec2) -> Vec2 {
+    Vec2 { x: -v.y, y: v.x }
+}
+
+pub fn Vec2.rotate(v: Vec2, rad: f32) -> Vec2 {
+    let sc = rad.sin_cos()
+    let s = sc.0
+    let c = sc.1
+    Vec2 { x: v.x * c - v.y * s, y: v.x * s + v.y * c }
+}
+
+pub fn Vec2.lerp(a: Vec2, b: Vec2, t: f32) -> Vec2 {
+    Vec2 { x: std.f32.lerp(a.x, b.x, t), y: std.f32.lerp(a.y, b.y, t) }
+}
+
+pub fn Vec2.dist(a: Vec2, b: Vec2) -> f32 {
+    a.sub(b).len()
+}
+
+pub fn Vec2.dist_sq(a: Vec2, b: Vec2) -> f32 {
+    a.sub(b).len_sq()
+}
+
+pub fn circles_overlap(a: Vec2, ra: f32, b: Vec2, rb: f32) -> bool {
+    let r = ra + rb
+    a.dist_sq(b) <= r * r
+}
+
+pub fn Vec3.new(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3 { x, y, z }
+}
+
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+pub fn Vec3.scale(v: Vec3, s: f32) -> Vec3 {
+    Vec3 { x: v.x * s, y: v.y * s, z: v.z * s }
+}
+
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+pub fn Vec3.len(v: Vec3) -> f32 {
+    (v.x * v.x + v.y * v.y + v.z * v.z).sqrt()
+}
+
+pub fn IVec2.new(x: i32, y: i32) -> IVec2 {
+    IVec2 { x, y }
+}
+
+pub fn IVec2.add(a: IVec2, b: IVec2) -> IVec2 {
+    IVec2 { x: a.x + b.x, y: a.y + b.y }
+}
+
+pub fn IVec2.sub(a: IVec2, b: IVec2) -> IVec2 {
+    IVec2 { x: a.x - b.x, y: a.y - b.y }
+}
+
+pub fn Rect.new(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect { x, y, w, h }
+}
+
+pub fn Rect.right(r: Rect) -> f32 { r.x + r.w }
+
+pub fn Rect.bottom(r: Rect) -> f32 { r.y + r.h }
+
+pub fn Rect.contains(r: Rect, p: Vec2) -> bool {
+    p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
+}
+
+pub fn Rect.intersects(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn clamp_i32(x: i32, lo: i32, hi: i32) -> i32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn deg_to_rad(deg: f32) -> f32 {
+    deg * (std.f32.PI / 180.0)
+}
+
+pub fn wrap_angle(angle: f32) -> f32 {
+    let tau = std.f32.TAU
+    let wrapped = std.f32.rem_euclid(angle + std.f32.PI, tau) - std.f32.PI
+    wrapped
+}

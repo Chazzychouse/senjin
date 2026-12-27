@@ -1,0 +1,101 @@
+namespace senjin.lighting
+
+/// Dynamic 3D point light in world space (X right, Y up, Z depth).
+@derive(Copy, Show)
+pub struct PointLight {
+    pub pos: senjin.math.Vec3
+    pub color: senjin.color.Color
+    pub radius: f32 = 4.0
+    pub intensity: f32 = 1.0
+}
+
+/// RGB light accumulator in linear-ish intensity units (1.0 = unlit fullbright).
+@derive(Copy, Show)
+pub struct LightRgb {
+    pub r: f32
+    pub g: f32
+    pub b: f32
+}
+
+/// Scene lighting environment: ambient fill, atmospheric horizon fog, and dynamic point lights.
+pub struct LightEnv {
+    pub ambient: LightRgb
+    pub fog_color: senjin.color.Color
+    pub fog_start: f32
+    pub fog_end: f32
+    pub lights: Vec<PointLight>
+}
+
+pub fn LightEnv.twilight() -> LightEnv {
+    LightEnv {
+        ambient: LightRgb { r: 0.44, g: 0.48, b: 0.64 }
+        fog_color: senjin.color.rgb(42, 38, 66)
+        fog_start: 11.0
+        fog_end: 28.0
+        lights: []
+    }
+}
+
+pub fn LightEnv.clear_lights(mut env: LightEnv) {
+    env.lights.clear()
+}
+
+pub fn LightEnv.add_light(mut env: LightEnv, light: PointLight) {
+    env.lights.push(light)
+}
+
+/// Evaluates combined ambient + dynamic point lights at a 3D world point.
+pub fn sample_point(env: LightEnv, p: senjin.math.Vec3) -> LightRgb {
+    let lr = env.ambient.r
+    let lg = env.ambient.g
+    let lb = env.ambient.b
+
+    for l in env.lights {
+        let dx = p.x - l.pos.x
+        let dy = p.y - l.pos.y
+        let dz = p.z - l.pos.z
+        let r2 = l.radius * l.radius
+        let d2 = dx * dx + dy * dy + dz * dz
+        if d2 < r2 && r2 > 0.0001 {
+            let atten = 1.0 - (d2 / r2)
+            let falloff = atten * atten * l.intensity
+            lr += (l.color.r.to_f32() / 255.0) * falloff
+            lg += (l.color.g.to_f32() / 255.0) * falloff
+            lb += (l.color.b.to_f32() / 255.0) * falloff
+        }
+    }
+
+    LightRgb {
+        r: senjin.math.clamp_f32(lr, 0.0, 2.2)
+        g: senjin.math.clamp_f32(lg, 0.0, 2.2)
+        b: senjin.math.clamp_f32(lb, 0.0, 2.2)
+    }
+}
+
+/// Applies RGB lighting multipliers and distance fog to a base albedo color.
+pub fn shade_color(
+    base: senjin.color.Color,
+    light: LightRgb,
+    fog_color: senjin.color.Color,
+    fog_t: f32,
+) -> senjin.color.Color {
+    let r = senjin.math.clamp_f32(base.r.to_f32() * light.r, 0.0, 255.0).to_u8()
+    let g = senjin.math.clamp_f32(base.g.to_f32() * light.g, 0.0, 255.0).to_u8()
+    let b = senjin.math.clamp_f32(base.b.to_f32() * light.b, 0.0, 255.0).to_u8()
+    let lit = senjin.color.Color { r, g, b, a: base.a }
+    if fog_t > 0.001 {
+        senjin.color.lerp(lit, fog_color, fog_t).with_alpha(base.a)
+    } else {
+        lit
+    }
+}
+
+pub fn fog_factor(env: LightEnv, dist: f32) -> f32 {
+    if dist <= env.fog_start {
+        0.0
+    } else if env.fog_end <= env.fog_start {
+        1.0
+    } else {
+        senjin.math.clamp_f32((dist - env.fog_start) / (env.fog_end - env.fog_start), 0.0, 0.88)
+    }
+}

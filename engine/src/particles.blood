@@ -1,0 +1,198 @@
+namespace senjin.particles
+
+/// 3D world-space particle (Y is elevation above ground).
+@derive(Copy, Show)
+pub struct Particle {
+    pub pos: senjin.math.Vec3
+    pub vel: senjin.math.Vec3
+    pub gravity: f32 = 6.0
+    pub drag: f32 = 0.96
+    pub age: f32 = 0.0
+    pub max_age: f32 = 0.5
+    pub size: f32 = 0.12
+    pub start_color: senjin.color.Color
+    pub end_color: senjin.color.Color
+    pub additive: bool = true
+}
+
+/// Floating world-space combat or status text (damage numbers, CRIT, LEVEL UP).
+pub struct FloatingText {
+    pub pos: senjin.math.Vec3
+    pub vy: f32
+    pub text: str
+    pub color: senjin.color.Color
+    pub age: f32 = 0.0
+    pub max_age: f32 = 0.75
+    pub scale: i32 = 1
+}
+
+/// Reusable particle and floating text simulation container.
+pub struct ParticleSystem {
+    pub particles: Vec<Particle>
+    pub texts: Vec<FloatingText>
+    pub max_particles: u64
+}
+
+pub fn ParticleSystem.new(max_particles: u64) -> ParticleSystem {
+    ParticleSystem {
+        particles: Vec.with_capacity<Particle>(max_particles)
+        texts: []
+        max_particles
+    }
+}
+
+pub fn ParticleSystem.clear(mut ps: ParticleSystem) {
+    ps.particles.clear()
+    ps.texts.clear()
+}
+
+pub fn ParticleSystem.spawn(mut ps: ParticleSystem, p: Particle) {
+    if ps.particles.len() < ps.max_particles {
+        ps.particles.push(p)
+    }
+}
+
+pub fn ParticleSystem.spawn_text(
+    mut ps: ParticleSystem,
+    pos: senjin.math.Vec3,
+    move text: str,
+    color: senjin.color.Color,
+    scale: i32,
+) {
+    if ps.texts.len() < 96 {
+        ps.texts.push(FloatingText {
+            pos
+            vy: 1.4
+            text
+            color
+            age: 0.0
+            max_age: 0.7
+            scale
+        })
+    }
+}
+
+pub fn ParticleSystem.spawn_burst(
+    mut ps: ParticleSystem,
+    mut rng: senjin.rand.Rng,
+    origin: senjin.math.Vec3,
+    count: u32,
+    speed_min: f32,
+    speed_max: f32,
+    start_color: senjin.color.Color,
+    end_color: senjin.color.Color,
+    size: f32,
+    additive: bool,
+) {
+    let i: u32 = 0
+    while i < count {
+        let ang = rng.range_f32(0.0, std.f32.TAU)
+        let spd = rng.range_f32(speed_min, speed_max)
+        let sc = ang.sin_cos()
+        let vy = rng.range_f32(1.2, 3.6)
+        ps.spawn(Particle {
+            pos: origin
+            vel: senjin.math.Vec3.new(sc.1 * spd, vy, sc.0 * spd)
+            gravity: 7.5
+            drag: 0.94
+            age: 0.0
+            max_age: rng.range_f32(0.22, 0.55)
+            size
+            start_color
+            end_color
+            additive
+        })
+        i += 1
+    }
+}
+
+pub fn ParticleSystem.spawn_ring(
+    mut ps: ParticleSystem,
+    origin: senjin.math.Vec3,
+    count: u32,
+    speed: f32,
+    start_color: senjin.color.Color,
+    end_color: senjin.color.Color,
+) {
+    if count == 0 { return }
+    let step = std.f32.TAU / count.to_f32()
+    let i: u32 = 0
+    while i < count {
+        let a = i.to_f32() * step
+        let sc = a.sin_cos()
+        ps.spawn(Particle {
+            pos: origin
+            vel: senjin.math.Vec3.new(sc.1 * speed, 0.4, sc.0 * speed)
+            gravity: 1.5
+            drag: 0.93
+            age: 0.0
+            max_age: 0.45
+            size: 0.16
+            start_color
+            end_color
+            additive: true
+        })
+        i += 1
+    }
+}
+
+pub fn ParticleSystem.update(mut ps: ParticleSystem, dt: f32) {
+    let i: u64 = 0
+    while i < ps.particles.len() {
+        let p = ps.particles[i]
+        p.age += dt
+        if p.age >= p.max_age {
+            let last = ps.particles.len() - 1
+            if i != last {
+                ps.particles[i] = ps.particles[last]
+            }
+            ps.particles.truncate(last)
+        } else {
+            p.vel.y -= p.gravity * dt
+            p.vel.x *= p.drag
+            p.vel.z *= p.drag
+            p.pos.x += p.vel.x * dt
+            p.pos.y += p.vel.y * dt
+            p.pos.z += p.vel.z * dt
+            if p.pos.y < 0.02 {
+                p.pos.y = 0.02
+                p.vel.y = -p.vel.y * 0.35
+                p.vel.x *= 0.7
+                p.vel.z *= 0.7
+            }
+            ps.particles[i] = p
+            i += 1
+        }
+    }
+
+    let ti: u64 = 0
+    while ti < ps.texts.len() {
+        ps.texts[ti].age += dt
+        ps.texts[ti].pos.y += ps.texts[ti].vy * dt
+        ps.texts[ti].vy *= 0.94
+        if ps.texts[ti].age >= ps.texts[ti].max_age {
+            let last = ps.texts.len() - 1
+            if ti != last {
+                let tail = std.mem.replace(mut ps.texts[last], FloatingText {
+                    pos: senjin.math.Vec3.new(0.0, 0.0, 0.0)
+                    vy: 0.0
+                    text: ""
+                    color: senjin.color.WHITE
+                })
+                ps.texts[ti] = tail
+            }
+            ps.texts.truncate(last)
+        } else {
+            ti += 1
+        }
+    }
+}
+
+pub fn Particle.current_color(p: Particle) -> senjin.color.Color {
+    let t = if p.max_age > 0.0001 {
+        senjin.math.clamp_f32(p.age / p.max_age, 0.0, 1.0)
+    } else {
+        1.0
+    }
+    senjin.color.lerp(p.start_color, p.end_color, t)
+}

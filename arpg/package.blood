@@ -1,0 +1,9 @@
+Package {
+    name: "senjin-arpg"
+    version: "0.1.0"
+    entry: "arpg.main"
+    deps: [
+        Dep { name: "senjin" }
+        Dep { name: "senjin.platform", allow_ffi: true }
+    ]
+}

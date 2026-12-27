@@ -1,0 +1,35 @@
+namespace senjin.platform.tests
+
+test "headless display layer presents framebuffer" {
+    provide { senjin.platform.Display.Headless } {
+        let h = senjin.platform.Display.open("Test", 320, 200, 16, 16)?
+        assert h == 1
+        senjin.platform.Display.set_cursor_visible(false)
+        let fb = senjin.framebuffer.Framebuffer.new(16, 16)
+        fb.clear(senjin.color.SLATE)
+        senjin.platform.Display.present(h, fb.pixels, fb.width, fb.height)?
+        let ev = senjin.platform.Display.poll(h)
+        assert ev.quit == 0
+        senjin.platform.Display.set_cursor_visible(true)
+        senjin.platform.Display.close(h)
+    }
+}
+
+test "apply_events updates engine input state" {
+    let inp = senjin.input.InputState.new()
+    let ev = senjin.platform.RawEvents {
+        keys: senjin.input.KEY_D | senjin.input.KEY_TAB
+        mouse_x: 42
+        mouse_y: 84
+        mouse_wheel: 1
+        mouse_buttons: senjin.input.MOUSE_LEFT
+        quit: 0
+    }
+    senjin.platform.apply_events(mut inp, ev)
+    assert inp.is_down(senjin.input.Key.D)
+    assert inp.just_pressed(senjin.input.Key.Tab)
+    assert inp.mouse_x == 42 && inp.mouse_y == 84
+    assert inp.mouse_just_pressed(senjin.input.MouseButton.Left)
+    assert inp.mouse_wheel == 1
+    assert !inp.quit
+}

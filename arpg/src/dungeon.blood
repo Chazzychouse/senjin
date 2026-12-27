@@ -1,0 +1,233 @@
+namespace arpg.dungeon
+
+pub const MAP_W: u32 = 32
+pub const MAP_H: u32 = 32
+
+@derive(Copy, Show)
+pub struct Brazier {
+    pub x: f32
+    pub z: f32
+    pub phase: f32
+    pub blue_flame: bool = false
+}
+
+@derive(Copy, Show)
+pub struct Chest {
+    pub x: f32
+    pub z: f32
+    pub opened: bool = false
+    pub tier: u32 = 1
+}
+
+@derive(Copy, Show)
+pub struct Urn {
+    pub x: f32
+    pub z: f32
+    pub alive: bool = true
+}
+
+@derive(Copy, Eq, Show)
+pub enum MonsterKind {
+    Skeleton
+    Cultist
+    Wraith
+    EmberKing
+}
+
+@derive(Copy, Show)
+pub struct MonsterSpawn {
+    pub kind: MonsterKind
+    pub x: f32
+    pub z: f32
+}
+
+pub struct CryptLayout {
+    pub map: senjin.iso.IsoMap
+    pub braziers: Vec<Brazier>
+    pub chests: Vec<Chest>
+    pub urns: Vec<Urn>
+    pub spawns: Vec<MonsterSpawn>
+    pub start_pos: senjin.math.Vec2
+}
+
+priv fn carve_rect(mut map: senjin.iso.IsoMap, x0: u32, z0: u32, x1: u32, z1: u32, tile: u8, h: f32, solid: bool) {
+    let z = z0
+    while z <= z1 {
+        let x = x0
+        while x <= x1 {
+            map.set_cell(x, z, tile, h, solid)
+            x += 1
+        }
+        z += 1
+    }
+}
+
+priv fn surround_with_walls(mut map: senjin.iso.IsoMap) {
+    let w = map.width.to_i32()
+    let h = map.height.to_i32()
+    let to_wall: Vec<senjin.math.IVec2> = []
+    let z: i32 = 0
+    while z < h {
+        let x: i32 = 0
+        while x < w {
+            if map.get_tile(x, z) == senjin.iso.TILE_VOID {
+                let touches_floor = false
+                let dz: i32 = -1
+                while dz <= 1 {
+                    let dx: i32 = -1
+                    while dx <= 1 {
+                        let nt = map.get_tile(x + dx, z + dz)
+                        if nt != senjin.iso.TILE_VOID && nt != senjin.iso.TILE_WALL {
+                            touches_floor = true
+                        }
+                        dx += 1
+                    }
+                    dz += 1
+                }
+                if touches_floor {
+                    to_wall.push(senjin.math.IVec2.new(x, z))
+                }
+            }
+            x += 1
+        }
+        z += 1
+    }
+    for p in to_wall {
+        map.set_cell(p.x.to_u32(), p.y.to_u32(), senjin.iso.TILE_WALL, 1.45, true)
+    }
+}
+
+/// Builds the 32x32 multi-chamber "Crypt of the Ember King" isometric dungeon.
+pub fn build_crypt() -> CryptLayout {
+    let map = senjin.iso.IsoMap.new(MAP_W, MAP_H, senjin.iso.TILE_VOID)
+    // Default everything solid until carved
+    let z: u32 = 0
+    while z < MAP_H {
+        let x: u32 = 0
+        while x < MAP_W {
+            map.set_cell(x, z, senjin.iso.TILE_VOID, 0.0, true)
+            x += 1
+        }
+        z += 1
+    }
+
+    // 1. Entrance Atrium (NW chamber: x=3..11, z=3..11)
+    carve_rect(mut map, 3, 3, 11, 11, senjin.iso.TILE_STONE, 0.0, false)
+    carve_rect(mut map, 6, 6, 8, 8, senjin.iso.TILE_CARPET, 0.0, false)
+
+    // 2. East Carpeted Corridor (x=11..16, z=6..8)
+    carve_rect(mut map, 11, 6, 16, 8, senjin.iso.TILE_STONE, 0.0, false)
+    carve_rect(mut map, 11, 7, 16, 7, senjin.iso.TILE_CARPET, 0.0, false)
+
+    // 3. Hall of Ash (NE chamber: x=16..27, z=3..12)
+    carve_rect(mut map, 16, 3, 27, 12, senjin.iso.TILE_STONE, 0.0, false)
+    carve_rect(mut map, 17, 7, 25, 7, senjin.iso.TILE_CARPET, 0.0, false)
+    // Ornate pillars in Hall of Ash
+    map.set_cell(19, 5, senjin.iso.TILE_PILLAR, 1.85, true)
+    map.set_cell(24, 5, senjin.iso.TILE_PILLAR, 1.85, true)
+    map.set_cell(19, 10, senjin.iso.TILE_PILLAR, 1.85, true)
+    map.set_cell(24, 10, senjin.iso.TILE_PILLAR, 1.85, true)
+
+    // 4. South Corridor from Atrium to Sunken Cistern (x=6..8, z=11..15)
+    carve_rect(mut map, 6, 11, 8, 15, senjin.iso.TILE_MOSS, 0.0, false)
+
+    // 5. Sunken Cistern (SW chamber: x=3..13, z=15..27)
+    carve_rect(mut map, 3, 15, 13, 27, senjin.iso.TILE_MOSS, 0.0, false)
+    // Recessed water moat pools with stone bridges across the center
+    carve_rect(mut map, 4, 17, 6, 20, senjin.iso.TILE_WATER, -0.32, true)
+    carve_rect(mut map, 10, 17, 12, 20, senjin.iso.TILE_WATER, -0.32, true)
+    carve_rect(mut map, 4, 23, 6, 25, senjin.iso.TILE_WATER, -0.32, true)
+    carve_rect(mut map, 10, 23, 12, 25, senjin.iso.TILE_WATER, -0.32, true)
+    // Central stone walkway & bridge
+    carve_rect(mut map, 7, 16, 9, 26, senjin.iso.TILE_STONE, 0.0, false)
+    carve_rect(mut map, 4, 21, 12, 22, senjin.iso.TILE_STONE, 0.0, false)
+
+    // 6. Connecting Bridge from Cistern & Hall of Ash to Boss Throne
+    carve_rect(mut map, 13, 21, 17, 23, senjin.iso.TILE_STONE, 0.0, false)
+    carve_rect(mut map, 21, 12, 23, 17, senjin.iso.TILE_STONE, 0.0, false)
+    carve_rect(mut map, 22, 12, 22, 17, senjin.iso.TILE_CARPET, 0.0, false)
+
+    // 7. Throne of the Ember King (SE Grand Boss Arena: x=17..29, z=17..29)
+    carve_rect(mut map, 17, 17, 29, 29, senjin.iso.TILE_STONE, 0.0, false)
+    // Raised Runic Obsidian Dais in center
+    carve_rect(mut map, 20, 20, 26, 26, senjin.iso.TILE_OBSIDIAN, 0.22, false)
+    // Glowing Ember Vents at arena corners
+    map.set_cell(18, 18, senjin.iso.TILE_EMBER, 0.0, false)
+    map.set_cell(28, 18, senjin.iso.TILE_EMBER, 0.0, false)
+    map.set_cell(18, 28, senjin.iso.TILE_EMBER, 0.0, false)
+    map.set_cell(28, 28, senjin.iso.TILE_EMBER, 0.0, false)
+    // Four Boss Arena Pillars
+    map.set_cell(19, 19, senjin.iso.TILE_PILLAR, 2.0, true)
+    map.set_cell(27, 19, senjin.iso.TILE_PILLAR, 2.0, true)
+    map.set_cell(19, 27, senjin.iso.TILE_PILLAR, 2.0, true)
+    map.set_cell(27, 27, senjin.iso.TILE_PILLAR, 2.0, true)
+
+    // Automatically extrude perimeter stone walls around all carved rooms & halls
+    surround_with_walls(mut map)
+
+    // Warm flickering braziers illuminating every chamber
+    let braziers: Vec<Brazier> = []
+    braziers.push(Brazier { x: 4.5, z: 4.5, phase: 0.4, blue_flame: false })
+    braziers.push(Brazier { x: 10.5, z: 4.5, phase: 1.7, blue_flame: false })
+    braziers.push(Brazier { x: 4.5, z: 10.5, phase: 2.9, blue_flame: false })
+    braziers.push(Brazier { x: 10.5, z: 10.5, phase: 4.1, blue_flame: false })
+    braziers.push(Brazier { x: 17.5, z: 4.5, phase: 0.8, blue_flame: false })
+    braziers.push(Brazier { x: 26.5, z: 4.5, phase: 2.3, blue_flame: false })
+    braziers.push(Brazier { x: 26.5, z: 11.5, phase: 3.6, blue_flame: false })
+    braziers.push(Brazier { x: 7.5, z: 16.5, phase: 1.2, blue_flame: true })
+    braziers.push(Brazier { x: 7.5, z: 25.5, phase: 4.8, blue_flame: true })
+    braziers.push(Brazier { x: 20.5, z: 20.5, phase: 0.3, blue_flame: false })
+    braziers.push(Brazier { x: 26.5, z: 20.5, phase: 2.1, blue_flame: false })
+    braziers.push(Brazier { x: 20.5, z: 26.5, phase: 3.9, blue_flame: false })
+    braziers.push(Brazier { x: 26.5, z: 26.5, phase: 5.2, blue_flame: false })
+
+    // Treasure Chests in strategic alcoves
+    let chests: Vec<Chest> = []
+    chests.push(Chest { x: 4.5, z: 7.5, opened: false, tier: 1 })
+    chests.push(Chest { x: 26.5, z: 7.5, opened: false, tier: 2 })
+    chests.push(Chest { x: 8.5, z: 26.2, opened: false, tier: 2 })
+    chests.push(Chest { x: 28.2, z: 23.5, opened: false, tier: 3 })
+
+    // Destructible Crypt Urns (smash with cleave or fireball for gold/potions)
+    let urns: Vec<Urn> = []
+    urns.push(Urn { x: 5.3, z: 4.2, alive: true })
+    urns.push(Urn { x: 9.6, z: 4.3, alive: true })
+    urns.push(Urn { x: 16.8, z: 10.6, alive: true })
+    urns.push(Urn { x: 17.5, z: 11.2, alive: true })
+    urns.push(Urn { x: 25.5, z: 4.2, alive: true })
+    urns.push(Urn { x: 5.5, z: 15.8, alive: true })
+    urns.push(Urn { x: 11.5, z: 15.8, alive: true })
+    urns.push(Urn { x: 18.4, z: 21.5, alive: true })
+    urns.push(Urn { x: 18.4, z: 25.5, alive: true })
+
+    // Encounter placements across all 4 chambers
+    let spawns: Vec<MonsterSpawn> = []
+    // Entrance Atrium vanguard (immediate action near spawn!)
+    spawns.push(MonsterSpawn { kind: MonsterKind.Skeleton, x: 9.5, z: 6.2 })
+    spawns.push(MonsterSpawn { kind: MonsterKind.Skeleton, x: 9.2, z: 9.2 })
+    spawns.push(MonsterSpawn { kind: MonsterKind.Cultist, x: 10.2, z: 7.5 })
+    // Hall of Ash garrison
+    spawns.push(MonsterSpawn { kind: MonsterKind.Skeleton, x: 18.5, z: 7.2 })
+    spawns.push(MonsterSpawn { kind: MonsterKind.Skeleton, x: 21.5, z: 6.0 })
+    spawns.push(MonsterSpawn { kind: MonsterKind.Skeleton, x: 21.5, z: 9.2 })
+    spawns.push(MonsterSpawn { kind: MonsterKind.Cultist, x: 24.8, z: 7.4 })
+    spawns.push(MonsterSpawn { kind: MonsterKind.Wraith, x: 23.0, z: 4.5 })
+    // Sunken Cistern guardians
+    spawns.push(MonsterSpawn { kind: MonsterKind.Wraith, x: 8.2, z: 18.5 })
+    spawns.push(MonsterSpawn { kind: MonsterKind.Wraith, x: 8.2, z: 22.0 })
+    spawns.push(MonsterSpawn { kind: MonsterKind.Cultist, x: 11.2, z: 21.5 })
+    spawns.push(MonsterSpawn { kind: MonsterKind.Skeleton, x: 8.4, z: 24.5 })
+    // Throne of the Ember King (Boss + Honor Guard)
+    spawns.push(MonsterSpawn { kind: MonsterKind.Skeleton, x: 20.8, z: 23.5 })
+    spawns.push(MonsterSpawn { kind: MonsterKind.Cultist, x: 23.5, z: 20.5 })
+    spawns.push(MonsterSpawn { kind: MonsterKind.EmberKing, x: 23.5, z: 23.5 })
+
+    CryptLayout {
+        map
+        braziers
+        chests
+        urns
+        spawns
+        start_pos: senjin.math.Vec2.new(6.5, 6.5)
+    }
+}

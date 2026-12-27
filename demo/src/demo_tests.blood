@@ -1,0 +1,52 @@
+namespace demo.tests
+
+test "survivors auto-weapons damage and kill enemies and drop xp" {
+    let g = demo.game.GameState.new()
+    let input = senjin.input.InputState.new()
+    input.advance(0, 0, 0, 0, false)
+
+    // Run 4 seconds of combat; spirit orbs, firebolts, nova, and sky lightning should kill monsters.
+    let step: u32 = 0
+    while step < 240 {
+        if g.phase is demo.game.Phase.LevelUp {
+            input.advance(senjin.input.KEY_1, 0, 0, 0, false)
+        } else {
+            input.advance(0, 0, 0, 0, false)
+        }
+        g.update(input, 1.0 / 60.0)
+        step += 1
+    }
+    assert g.kills > 0
+}
+
+test "level up rolls three choices and applying upgrade resumes play" {
+    let g = demo.game.GameState.new()
+    let input = senjin.input.InputState.new()
+    g.xp = g.xp_next
+    input.advance(0, 0, 0, 0, false)
+    g.update(input, 1.0 / 60.0)
+    assert g.phase is demo.game.Phase.LevelUp
+    assert g.level == 2
+    assert g.choices.len() == 3
+
+    input.advance(senjin.input.KEY_2, 0, 0, 0, false)
+    g.update(input, 1.0 / 60.0)
+    assert g.phase is demo.game.Phase.Playing
+}
+
+test "hd2d diorama and 2d tactical modes both render distinct frames" {
+    let g = demo.game.GameState.new()
+    let fb = senjin.framebuffer.Framebuffer.new(160, 90)
+
+    g.view_mode = demo.game.ViewMode.Hd2dDiorama
+    g.render(mut fb, 60.0)
+    let hd_sky = fb.get_pixel_argb(80, 10)
+    let hd_mid = fb.get_pixel_argb(80, 48)
+
+    g.view_mode = demo.game.ViewMode.TopDown2D
+    g.render(mut fb, 60.0)
+    let td_sky = fb.get_pixel_argb(80, 10)
+
+    assert hd_mid != 0xFF000000u32
+    assert hd_sky != td_sky
+}

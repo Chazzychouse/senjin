@@ -1,0 +1,47 @@
+namespace senjin.time
+
+/// Fixed-timestep accumulator for deterministic game simulation.
+@derive(Copy, Show)
+pub struct FixedClock {
+    pub fixed_dt: f32
+    pub max_frame_dt: f32
+    pub accumulator: f32 = 0.0
+    pub total_time: f32 = 0.0
+    pub tick_count: u64 = 0
+    pub frame_count: u64 = 0
+    pub smoothed_fps: f32 = 60.0
+}
+
+pub fn FixedClock.new(sim_hz: f32) -> FixedClock {
+    let hz = if sim_hz > 1.0 { sim_hz } else { 60.0 }
+    FixedClock { fixed_dt: 1.0 / hz, max_frame_dt: 0.1 }
+}
+
+pub fn FixedClock.begin_frame(mut clock: FixedClock, raw_dt: f32) {
+    let clamped = senjin.math.clamp_f32(raw_dt, 0.0, clock.max_frame_dt)
+    clock.accumulator = clock.accumulator + clamped
+    clock.frame_count += 1
+    if raw_dt > 0.0001 {
+        let inst_fps = 1.0 / raw_dt
+        clock.smoothed_fps = std.f32.lerp(clock.smoothed_fps, inst_fps, 0.1)
+    }
+}
+
+pub fn FixedClock.consume_step(mut clock: FixedClock) -> bool {
+    if clock.accumulator >= clock.fixed_dt {
+        clock.accumulator = clock.accumulator - clock.fixed_dt
+        clock.total_time = clock.total_time + clock.fixed_dt
+        clock.tick_count += 1
+        true
+    } else {
+        false
+    }
+}
+
+pub fn FixedClock.alpha(clock: FixedClock) -> f32 {
+    if clock.fixed_dt > 0.0 {
+        senjin.math.clamp_f32(clock.accumulator / clock.fixed_dt, 0.0, 1.0)
+    } else {
+        0.0
+    }
+}

@@ -1,0 +1,366 @@
+namespace senjin.render2d
+
+/// 2D orthographic camera centered on `pos` with pixel-per-world-unit `zoom`.
+@derive(Copy, Show)
+pub struct Camera2D {
+    pub pos: senjin.math.Vec2
+    pub zoom: f32 = 32.0
+}
+
+pub fn Camera2D.new(pos: senjin.math.Vec2, zoom: f32) -> Camera2D {
+    Camera2D { pos, zoom }
+}
+
+pub fn Camera2D.world_to_screen(cam: Camera2D, world: senjin.math.Vec2, vp_w: u32, vp_h: u32) -> senjin.math.IVec2 {
+    let half_w = vp_w.to_f32() * 0.5
+    let half_h = vp_h.to_f32() * 0.5
+    let sx = (world.x - cam.pos.x) * cam.zoom + half_w
+    let sy = (world.y - cam.pos.y) * cam.zoom + half_h
+    senjin.math.IVec2 { x: sx.round().to_i32(), y: sy.round().to_i32() }
+}
+
+pub fn Camera2D.screen_to_world(cam: Camera2D, screen: senjin.math.IVec2, vp_w: u32, vp_h: u32) -> senjin.math.Vec2 {
+    let z = if cam.zoom.abs() > 0.0001 { cam.zoom } else { 1.0 }
+    let half_w = vp_w.to_f32() * 0.5
+    let half_h = vp_h.to_f32() * 0.5
+    senjin.math.Vec2 {
+        x: (screen.x.to_f32() - half_w) / z + cam.pos.x
+        y: (screen.y.to_f32() - half_h) / z + cam.pos.y
+    }
+}
+
+/// ARGB8888 software sprite (alpha 0 = transparent).
+pub struct Sprite {
+    pub width: u32
+    pub height: u32
+    pub pixels: Vec<u32>
+}
+
+pub fn Sprite.new(width: u32, height: u32) -> Sprite {
+    let count = width.to_u64() * height.to_u64()
+    Sprite { width, height, pixels: Vec.filled<u32>(count, 0) }
+}
+
+pub fn Sprite.set_pixel(mut sp: Sprite, x: u32, y: u32, color: senjin.color.Color) {
+    if x >= sp.width || y >= sp.height { return }
+    let idx = y.to_u64() * sp.width.to_u64() + x.to_u64()
+    sp.pixels[idx] = color.to_argb()
+}
+
+pub fn Sprite.get_pixel(sp: Sprite, x: u32, y: u32) -> u32 {
+    if x >= sp.width || y >= sp.height { return 0 }
+    let idx = y.to_u64() * sp.width.to_u64() + x.to_u64()
+    sp.pixels[idx]
+}
+
+pub fn fill_rect(
+    mut fb: senjin.framebuffer.Framebuffer,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    color: senjin.color.Color,
+) {
+    if w <= 0 || h <= 0 || color.a == 0 { return }
+    let max_w = fb.width.to_i32()
+    let max_h = fb.height.to_i32()
+    let x0 = senjin.math.clamp_i32(x, 0, max_w)
+    let y0 = senjin.math.clamp_i32(y, 0, max_h)
+    let x1 = senjin.math.clamp_i32(x + w, 0, max_w)
+    let y1 = senjin.math.clamp_i32(y + h, 0, max_h)
+    if x0 >= x1 || y0 >= y1 { return }
+
+    let stride = fb.width.to_u64()
+    if color.a == 255 {
+        let packed = color.to_argb()
+        let py = y0
+        while py < y1 {
+            let row_base = py.to_u64() * stride
+            let px = x0
+            while px < x1 {
+                fb.pixels[row_base + px.to_u64()] = packed
+                px += 1
+            }
+            py += 1
+        }
+    } else {
+        let py = y0
+        while py < y1 {
+            let row_base = py.to_u64() * stride
+            let px = x0
+            while px < x1 {
+                let idx = row_base + px.to_u64()
+                fb.pixels[idx] = senjin.color.blend_argb(fb.pixels[idx], color)
+                px += 1
+            }
+            py += 1
+        }
+    }
+}
+
+pub fn draw_rect(
+    mut fb: senjin.framebuffer.Framebuffer,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    color: senjin.color.Color,
+) {
+    if w <= 0 || h <= 0 { return }
+    fill_rect(mut fb, x, y, w, 1, color)
+    fill_rect(mut fb, x, y + h - 1, w, 1, color)
+    fill_rect(mut fb, x, y, 1, h, color)
+    fill_rect(mut fb, x + w - 1, y, 1, h, color)
+}
+
+/// Bresenham integer line drawing.
+pub fn draw_line(
+    mut fb: senjin.framebuffer.Framebuffer,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    color: senjin.color.Color,
+) {
+    let dx = if x1 >= x0 { x1 - x0 } else { x0 - x1 }
+    let sx = if x0 < x1 { 1i32 } else { -1i32 }
+    let dy = if y1 >= y0 { -(y1 - y0) } else { -(y0 - y1) }
+    let sy = if y0 < y1 { 1i32 } else { -1i32 }
+    let err = dx + dy
+    let cx = x0
+    let cy = y0
+    loop (steps: i32 = 0) {
+        fb.set_pixel(cx, cy, color)
+        if cx == x1 && cy == y1 { break }
+        if steps > 16384 { break }
+        let e2 = err * 2
+        if e2 >= dy {
+            err += dy
+            cx += sx
+        }
+        if e2 <= dx {
+            err += dx
+            cy += sy
+        }
+        continue(steps + 1)
+    }
+}
+
+pub fn fill_circle(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    color: senjin.color.Color,
+) {
+    if radius <= 0 { return }
+    let r2 = radius * radius
+    let dy = -radius
+    while dy <= radius {
+        let dx = -radius
+        while dx <= radius {
+            if dx * dx + dy * dy <= r2 {
+                fb.set_pixel(cx + dx, cy + dy, color)
+            }
+            dx += 1
+        }
+        dy += 1
+    }
+}
+
+pub fn draw_circle(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    color: senjin.color.Color,
+) {
+    if radius <= 0 { return }
+    let x = radius
+    let y: i32 = 0
+    let err = 1 - radius
+    while x >= y {
+        fb.set_pixel(cx + x, cy + y, color)
+        fb.set_pixel(cx + y, cy + x, color)
+        fb.set_pixel(cx - y, cy + x, color)
+        fb.set_pixel(cx - x, cy + y, color)
+        fb.set_pixel(cx - x, cy - y, color)
+        fb.set_pixel(cx - y, cy - x, color)
+        fb.set_pixel(cx + y, cy - x, color)
+        fb.set_pixel(cx + x, cy - y, color)
+        y += 1
+        if err < 0 {
+            err += 2 * y + 1
+        } else {
+            x -= 1
+            err += 2 * (y - x) + 1
+        }
+    }
+}
+
+priv fn edge_fn(ax: i32, ay: i32, bx: i32, by: i32, px: i32, py: i32) -> i64 {
+    (px - ax).to_i64() * (by - ay).to_i64() - (py - ay).to_i64() * (bx - ax).to_i64()
+}
+
+priv fn min3(a: i32, b: i32, c: i32) -> i32 {
+    let ab = if a < b { a } else { b }
+    if ab < c { ab } else { c }
+}
+
+priv fn max3(a: i32, b: i32, c: i32) -> i32 {
+    let ab = if a > b { a } else { b }
+    if ab > c { ab } else { c }
+}
+
+/// Edge-function filled triangle rasterizer (winding-order independent).
+pub fn fill_triangle(
+    mut fb: senjin.framebuffer.Framebuffer,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+    color: senjin.color.Color,
+) {
+    if color.a == 0 { return }
+    let area = edge_fn(x0, y0, x1, y1, x2, y2)
+    if area == 0 { return }
+
+    let bx0 = x0
+    let by0 = y0
+    let bx1 = if area > 0 { x1 } else { x2 }
+    let by1 = if area > 0 { y1 } else { y2 }
+    let bx2 = if area > 0 { x2 } else { x1 }
+    let by2 = if area > 0 { y2 } else { y1 }
+
+    let max_x = fb.width.to_i32() - 1
+    let max_y = fb.height.to_i32() - 1
+    let min_px = senjin.math.clamp_i32(min3(bx0, bx1, bx2), 0, max_x)
+    let max_px = senjin.math.clamp_i32(max3(bx0, bx1, bx2), 0, max_x)
+    let min_py = senjin.math.clamp_i32(min3(by0, by1, by2), 0, max_y)
+    let max_py = senjin.math.clamp_i32(max3(by0, by1, by2), 0, max_y)
+
+    let py = min_py
+    while py <= max_py {
+        let px = min_px
+        while px <= max_px {
+            let w0 = edge_fn(bx1, by1, bx2, by2, px, py)
+            let w1 = edge_fn(bx2, by2, bx0, by0, px, py)
+            let w2 = edge_fn(bx0, by0, bx1, by1, px, py)
+            if w0 >= 0 && w1 >= 0 && w2 >= 0 {
+                fb.set_pixel(px, py, color)
+            }
+            px += 1
+        }
+        py += 1
+    }
+}
+
+pub fn blit_sprite(
+    mut fb: senjin.framebuffer.Framebuffer,
+    sprite: Sprite,
+    x: i32,
+    y: i32,
+    scale: i32,
+) {
+    let s = if scale < 1 { 1 } else { scale }
+    let sy: u32 = 0
+    while sy < sprite.height {
+        let sx: u32 = 0
+        while sx < sprite.width {
+            let argb = sprite.get_pixel(sx, sy)
+            let c = senjin.color.from_argb(argb)
+            if c.a > 0 {
+                fill_rect(mut fb, x + sx.to_i32() * s, y + sy.to_i32() * s, s, s, c)
+            }
+            sx += 1
+        }
+        sy += 1
+    }
+}
+
+/// Filled axis-aligned ellipse (ideal for grounded 2.5D character drop shadows).
+pub fn fill_ellipse(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cx: i32,
+    cy: i32,
+    rx: i32,
+    ry: i32,
+    color: senjin.color.Color,
+) {
+    if rx <= 0 || ry <= 0 || color.a == 0 { return }
+    let rx2 = (rx * rx).to_i64()
+    let ry2 = (ry * ry).to_i64()
+    let limit = rx2 * ry2
+    let dy = -ry
+    while dy <= ry {
+        let dy2_rx2 = (dy * dy).to_i64() * rx2
+        let dx = -rx
+        while dx <= rx {
+            if (dx * dx).to_i64() * ry2 + dy2_rx2 <= limit {
+                fb.set_pixel(cx + dx, cy + dy, color)
+            }
+            dx += 1
+        }
+        dy += 1
+    }
+}
+
+/// Nearest-neighbor scaled pixel-art billboard blit with horizontal flip, RGB lighting,
+/// distance fog, hit-flash white overlay (`flash_t` in `0.0..1.0`), and overall `opacity` (`0..255`).
+pub fn blit_sprite_hd2d(
+    mut fb: senjin.framebuffer.Framebuffer,
+    sprite: Sprite,
+    dst_x: i32,
+    dst_y: i32,
+    dst_w: i32,
+    dst_h: i32,
+    flip_x: bool,
+    light: senjin.lighting.LightRgb,
+    fog_color: senjin.color.Color,
+    fog_t: f32,
+    flash_t: f32,
+    opacity: u8,
+) {
+    if dst_w <= 0 || dst_h <= 0 || sprite.width == 0 || sprite.height == 0 || opacity == 0 { return }
+    let fb_w = fb.width.to_i32()
+    let fb_h = fb.height.to_i32()
+    let x0 = senjin.math.clamp_i32(dst_x, 0, fb_w)
+    let x1 = senjin.math.clamp_i32(dst_x + dst_w, 0, fb_w)
+    let y0 = senjin.math.clamp_i32(dst_y, 0, fb_h)
+    let y1 = senjin.math.clamp_i32(dst_y + dst_h, 0, fb_h)
+    if x0 >= x1 || y0 >= y1 { return }
+
+    let sp_w = sprite.width.to_i32()
+    let sp_h = sprite.height.to_i32()
+    let py = y0
+    while py < y1 {
+        let sy = ((py - dst_y) * sp_h) / dst_h
+        let csy = senjin.math.clamp_i32(sy, 0, sp_h - 1).to_u32()
+        let px = x0
+        while px < x1 {
+            let raw_sx = ((px - dst_x) * sp_w) / dst_w
+            let sx = if flip_x { sp_w - 1 - raw_sx } else { raw_sx }
+            let csx = senjin.math.clamp_i32(sx, 0, sp_w - 1).to_u32()
+            let argb = sprite.get_pixel(csx, csy)
+            let base = senjin.color.from_argb(argb)
+            if base.a > 0 {
+                let eff_a = if opacity == 255 {
+                    base.a
+                } else {
+                    ((base.a.to_u32() * opacity.to_u32()) / 255).to_u8()
+                }
+                let shaded = senjin.lighting.shade_color(base, light, fog_color, fog_t)
+                let final_c = if flash_t > 0.01 {
+                    senjin.color.lerp(shaded, senjin.color.WHITE, flash_t).with_alpha(eff_a)
+                } else {
+                    shaded.with_alpha(eff_a)
+                }
+                fb.set_pixel(px, py, final_c)
+            }
+            px += 1
+        }
+        py += 1
+    }
+}

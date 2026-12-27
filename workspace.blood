@@ -1,0 +1,8 @@
+Workspace {
+    members: [
+        "engine"
+        "platform"
+        "demo"
+        "arpg"
+    ]
+}

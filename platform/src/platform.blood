@@ -1,0 +1,131 @@
+namespace senjin.platform
+
+/// Flat C-ABI input event snapshot returned by the platform layer.
+@repr(C)
+@derive(Copy, Eq, Show)
+pub struct RawEvents {
+    pub keys: u32 = 0
+    pub mouse_x: i32 = 0
+    pub mouse_y: i32 = 0
+    pub mouse_wheel: i32 = 0
+    pub mouse_buttons: u8 = 0
+    pub quit: u8 = 0
+    pub pad0: u16 = 0
+}
+
+/// Platform display/window error.
+@derive(Show)
+pub struct Error {
+    pub message: str
+}
+
+/// Low-level C bindings to the SDL3 framebuffer shim (`c/sdl3_shim.c`).
+pub extern service SdlSys {
+    fn open(title: std.ffi.CStr, win_w: i32, win_h: i32, fb_w: i32, fb_h: i32) -> u64 = "senjin_sdl_open";
+    fn close(handle: u64) = "senjin_sdl_close";
+    fn poll(handle: u64, mut out: RawEvents) = "senjin_sdl_poll";
+    fn present(handle: u64, @ptr pixels: [u32], fb_w: i32, fb_h: i32) -> i32 = "senjin_sdl_present";
+    fn now_ns() -> u64 = "senjin_sdl_now_ns";
+    fn delay_ms(ms: u32) = "senjin_sdl_delay_ms";
+    fn set_cursor_visible(visible: u8) = "senjin_sdl_set_cursor_visible";
+}
+
+/// Abstract display and input host service.
+pub service Display {
+    fn open(title: str, win_w: u32, win_h: u32, fb_w: u32, fb_h: u32) -> u64 fails { Error };
+    fn close(handle: u64);
+    fn poll(handle: u64) -> RawEvents;
+    fn present(handle: u64, pixels: [u32], fb_w: u32, fb_h: u32) fails { Error };
+    fn now_ns() -> u64;
+    fn sleep_ms(ms: u32);
+    fn set_cursor_visible(visible: bool);
+}
+
+/// Live SDL3 window layer backed by `c/sdl3_shim.c`.
+pub layer Display.Sdl3: Display needs { SdlSys } {
+    fn open(title: str, win_w: u32, win_h: u32, fb_w: u32, fb_h: u32) -> u64 fails { Error } {
+        let handle: u64 = provide { std.mem.Arena } {
+            let c_title = std.ffi.CStr.from_str(title) catch {
+                std.Malformed { .. } => fail Error { message: "window title contains NUL byte" }
+            }
+            SdlSys.open(c_title, win_w.to_i32(), win_h.to_i32(), fb_w.to_i32(), fb_h.to_i32())
+        }
+        if handle == 0 {
+            fail Error { message: "SDL3 failed to create window or renderer" }
+        }
+        handle
+    }
+
+    fn close(handle: u64) {
+        SdlSys.close(handle)
+    }
+
+    fn poll(handle: u64) -> RawEvents {
+        let ev = RawEvents {}
+        SdlSys.poll(handle, mut ev)
+        ev
+    }
+
+    fn present(handle: u64, pixels: [u32], fb_w: u32, fb_h: u32) fails { Error } {
+        let needed = fb_w.to_u64() * fb_h.to_u64()
+        if pixels.len() < needed {
+            fail Error { message: "framebuffer shorter than width * height" }
+        }
+        let rc = SdlSys.present(handle, pixels, fb_w.to_i32(), fb_h.to_i32())
+        if rc != 0 {
+            fail Error { message: "SDL3 failed to present framebuffer ($rc)" }
+        }
+    }
+
+    fn now_ns() -> u64 {
+        SdlSys.now_ns()
+    }
+
+    fn sleep_ms(ms: u32) {
+        SdlSys.delay_ms(ms)
+    }
+
+    fn set_cursor_visible(visible: bool) {
+        SdlSys.set_cursor_visible(if visible { 1 } else { 0 })
+    }
+}
+
+/// Deterministic no-window layer for headless rendering and automated tests.
+pub layer Display.Headless: Display {
+    fn open(_title: str, _win_w: u32, _win_h: u32, _fb_w: u32, _fb_h: u32) -> u64 fails { Error } {
+        1
+    }
+
+    fn close(_handle: u64) {}
+
+    fn poll(_handle: u64) -> RawEvents {
+        RawEvents {}
+    }
+
+    fn present(_handle: u64, pixels: [u32], fb_w: u32, fb_h: u32) fails { Error } {
+        let needed = fb_w.to_u64() * fb_h.to_u64()
+        if pixels.len() < needed {
+            fail Error { message: "framebuffer shorter than width * height" }
+        }
+    }
+
+    fn now_ns() -> u64 {
+        0
+    }
+
+    fn sleep_ms(_ms: u32) {}
+
+    fn set_cursor_visible(_visible: bool) {}
+}
+
+/// Converts a platform `RawEvents` snapshot into the core engine's `InputState`.
+pub fn apply_events(mut input: senjin.input.InputState, ev: RawEvents) {
+    input.advance_with_wheel(
+        ev.keys,
+        ev.mouse_x,
+        ev.mouse_y,
+        ev.mouse_buttons,
+        ev.mouse_wheel,
+        ev.quit != 0,
+    )
+}

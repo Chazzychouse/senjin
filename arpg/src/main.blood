@@ -1,0 +1,190 @@
+namespace arpg
+
+const FB_WIDTH: u32 = 480
+const FB_HEIGHT: u32 = 270
+const WIN_WIDTH: u32 = 1280
+const WIN_HEIGHT: u32 = 720
+
+priv fn run_headless_check() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, senjin.platform.Error } {
+    provide { senjin.platform.Display.Headless } {
+        let win = senjin.platform.Display.open("Senjin ARPG Headless", WIN_WIDTH, WIN_HEIGHT, FB_WIDTH, FB_HEIGHT)?
+        defer senjin.platform.Display.close(win)
+
+        let fb = senjin.framebuffer.Framebuffer.new(FB_WIDTH, FB_HEIGHT)
+        let game = arpg.game.ArpgState.new(FB_WIDTH, FB_HEIGHT)
+        let input = senjin.input.InputState.new()
+        let clock = senjin.time.FixedClock.new(60.0)
+
+        let frames: u64 = 0
+        while frames < 210 {
+            // Aim toward the first skeleton in the atrium, move with WASD + fire RMB & LMB cleave
+            let mx: i32 = 310
+            let my: i32 = 138
+            let keys: u32 = if frames < 75 {
+                senjin.input.KEY_D
+            } else if frames == 120 {
+                senjin.input.KEY_Q
+            } else if frames == 160 {
+                senjin.input.KEY_E
+            } else {
+                0
+            }
+            let mb: u8 = if frames >= 50 && frames % 12 == 0 {
+                senjin.input.MOUSE_RIGHT
+            } else if frames >= 80 && frames % 10 == 0 {
+                senjin.input.MOUSE_LEFT
+            } else {
+                0
+            }
+            input.advance(keys, mx, my, mb, false)
+            clock.begin_frame(1.0 / 60.0)
+            while clock.consume_step() {
+                game.update(input, clock.fixed_dt)
+                input.clear_edges()
+            }
+            game.render(mut fb, clock.smoothed_fps)
+            senjin.platform.Display.present(win, fb.pixels, fb.width, fb.height)?
+            frames += 1
+        }
+
+        std.sys.Stdio.write_out(
+            "senjin arpg headless ok: frames=$frames kills=${game.kills} lv=${game.level} gold=${game.gold} hp=${game.hero_hp.round().to_i32()}\n",
+        )?
+        0
+    }
+}
+
+priv fn dump_arpg_snapshots(prefix: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let fb = senjin.framebuffer.Framebuffer.new(FB_WIDTH, FB_HEIGHT)
+    let game = arpg.game.ArpgState.new(FB_WIDTH, FB_HEIGHT)
+    let input = senjin.input.InputState.new()
+
+    // Snapshot 1: Atrium combat with cleave arc, fireball, hovered enemy nameplate, and mouse cursor!
+    let tick: u32 = 0
+    while tick < 135 {
+        let target_scr = if !game.monsters.is_empty() {
+            let m = game.monsters[0]
+            game.camera.world_to_screen_i(senjin.math.Vec3.new(m.pos.x, 0.55, m.pos.y), FB_WIDTH, FB_HEIGHT)
+        } else {
+            senjin.math.IVec2.new(300, 140)
+        }
+        let keys: u32 = if tick < 45 {
+            senjin.input.KEY_D
+        } else if tick == 128 {
+            senjin.input.KEY_Q
+        } else {
+            0
+        }
+        let mb: u8 = if tick == 120 {
+            senjin.input.MOUSE_RIGHT
+        } else if tick >= 90 && tick % 15 == 0 {
+            senjin.input.MOUSE_LEFT
+        } else {
+            0
+        }
+        input.advance(keys, target_scr.x, target_scr.y, mb, false)
+        game.update(input, 1.0 / 60.0)
+        tick += 1
+    }
+    game.render(mut fb, 60.0)
+    let p1 = "${prefix}_atrium_combat.ppm"
+    std.sys.Fs.write(p1, std.bytes.Bytes.into_vec(fb.to_ppm()))?
+
+    // Snapshot 2: Boss Throne Room with raised Obsidian Dais, Ember King telegraph, and Frost Call!
+    game.hero_pos = senjin.math.Vec2.new(21.5, 22.0)
+    game.camera.target_x = 22.5
+    game.camera.target_z = 22.8
+    game.map.mark_explored_radius(23.5, 23.5, 9)
+    game.unspent_pts = 1
+    let boss_scr = game.camera.world_to_screen_i(senjin.math.Vec3.new(23.5, 0.8, 23.5), FB_WIDTH, FB_HEIGHT)
+    let t2: u32 = 0
+    while t2 < 24 {
+        let keys: u32 = if t2 == 14 { senjin.input.KEY_E } else { 0 }
+        let mb: u8 = if t2 == 18 { senjin.input.MOUSE_RIGHT } else { 0 }
+        input.advance(keys, boss_scr.x, boss_scr.y, mb, false)
+        game.update(input, 1.0 / 60.0)
+        t2 += 1
+    }
+    game.render(mut fb, 60.0)
+    let p2 = "${prefix}_boss_throne.ppm"
+    std.sys.Fs.write(p2, std.bytes.Bytes.into_vec(fb.to_ppm()))?
+
+    std.sys.Stdio.write_out("wrote $p1, $p2\n")?
+    0
+}
+
+priv fn run_live_loop() -> u8 needs { senjin.platform.Display } fails { senjin.platform.Error } {
+    let win = senjin.platform.Display.open("Senjin: Crypt of the Ember King (Isometric ARPG)", WIN_WIDTH, WIN_HEIGHT, FB_WIDTH, FB_HEIGHT)?
+    defer senjin.platform.Display.close(win)
+
+    // Hide OS cursor so Senjin's context-sensitive pixel-art cursor shines!
+    senjin.platform.Display.set_cursor_visible(false)
+    defer senjin.platform.Display.set_cursor_visible(true)
+
+    let fb = senjin.framebuffer.Framebuffer.new(FB_WIDTH, FB_HEIGHT)
+    let game = arpg.game.ArpgState.new(FB_WIDTH, FB_HEIGHT)
+    let input = senjin.input.InputState.new()
+    let clock = senjin.time.FixedClock.new(60.0)
+
+    let prev_ns = senjin.platform.Display.now_ns()
+    loop (running: bool = true) {
+        if !running { break }
+
+        let now_ns = senjin.platform.Display.now_ns()
+        let delta_ns = if now_ns >= prev_ns { now_ns - prev_ns } else { 0 }
+        prev_ns = now_ns
+        let raw_dt = delta_ns.to_f32() / 1_000_000_000.0
+
+        let ev = senjin.platform.Display.poll(win)
+        senjin.platform.apply_events(mut input, ev)
+        if input.quit || input.just_pressed(senjin.input.Key.Escape) {
+            break
+        }
+
+        clock.begin_frame(raw_dt)
+        while clock.consume_step() {
+            game.update(input, clock.fixed_dt)
+            input.clear_edges()
+        }
+
+        game.render(mut fb, clock.smoothed_fps)
+        senjin.platform.Display.present(win, fb.pixels, fb.width, fb.height)?
+        continue(true)
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, senjin.platform.SdlSys, senjin.platform.Display.Sdl3 } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "--headless" {
+            let rc = try { run_headless_check()? } catch {
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("io error: $path")
+                    1
+                },
+                senjin.platform.Error { message } => {
+                    std.sys.Stdio.eprintln("platform error: $message")
+                    1
+                },
+            }
+            return rc
+        }
+        if args.len() > 1 && args[0] == "--dump-ppm" {
+            let rc = try { dump_arpg_snapshots(args[1])? } catch {
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("io error: $path")
+                    1
+                },
+            }
+            return rc
+        }
+
+        try { run_live_loop()? } catch {
+            senjin.platform.Error { message } => {
+                std.sys.Stdio.eprintln("senjin platform error: $message")
+                1
+            },
+        }
+    }
+}

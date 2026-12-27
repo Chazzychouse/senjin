@@ -1,0 +1,561 @@
+namespace senjin.hd2d
+
+/// Octopath-style tilted 3D perspective diorama camera looking over an `(X, Y-up, Z-depth)` world.
+@derive(Copy, Show)
+pub struct DioramaCamera {
+    pub target_x: f32 = 0.0
+    pub target_z: f32 = 0.0
+    pub distance: f32 = 9.5
+    pub pitch_rad: f32 = 0.64
+    pub fov_y: f32 = 0.78
+    pub shake_time: f32 = 0.0
+    pub shake_mag: f32 = 0.0
+    pub shake_x: f32 = 0.0
+    pub shake_y: f32 = 0.0
+}
+
+/// Result of projecting a 3D world point through `DioramaCamera`.
+@derive(Copy, Show)
+pub struct Projected {
+    pub visible: bool
+    pub sx: f32
+    pub sy: f32
+    pub depth: f32
+    pub scale: f32
+}
+
+pub fn DioramaCamera.new(target_x: f32, target_z: f32) -> DioramaCamera {
+    DioramaCamera { target_x, target_z }
+}
+
+pub fn DioramaCamera.trigger_shake(mut cam: DioramaCamera, duration: f32, magnitude: f32) {
+    if magnitude >= cam.shake_mag || cam.shake_time <= 0.0 {
+        cam.shake_time = duration
+        cam.shake_mag = magnitude
+    }
+}
+
+pub fn DioramaCamera.update_follow(
+    mut cam: DioramaCamera,
+    mut rng: senjin.rand.Rng,
+    goal_x: f32,
+    goal_z: f32,
+    dt: f32,
+) {
+    let smooth = senjin.math.clamp_f32(dt * 7.5, 0.0, 1.0)
+    cam.target_x = std.f32.lerp(cam.target_x, goal_x, smooth)
+    cam.target_z = std.f32.lerp(cam.target_z, goal_z, smooth)
+
+    if cam.shake_time > 0.0 {
+        cam.shake_time -= dt
+        let amp = cam.shake_mag * senjin.math.clamp_f32(cam.shake_time * 4.0, 0.0, 1.0)
+        cam.shake_x = rng.range_f32(-amp, amp)
+        cam.shake_y = rng.range_f32(-amp, amp)
+        if cam.shake_time <= 0.0 {
+            cam.shake_time = 0.0
+            cam.shake_mag = 0.0
+            cam.shake_x = 0.0
+            cam.shake_y = 0.0
+        }
+    }
+}
+
+pub fn DioramaCamera.eye_pos(cam: DioramaCamera) -> senjin.math.Vec3 {
+    let sc = cam.pitch_rad.sin_cos()
+    let sin_p = sc.0
+    let cos_p = sc.1
+    senjin.math.Vec3 {
+        x: cam.target_x + cam.shake_x
+        y: cam.distance * sin_p + cam.shake_y
+        z: cam.target_z - cam.distance * cos_p
+    }
+}
+
+pub fn DioramaCamera.project(cam: DioramaCamera, p: senjin.math.Vec3, vp_w: u32, vp_h: u32) -> Projected {
+    let eye = cam.eye_pos()
+    let rx = p.x - eye.x
+    let ry = p.y - eye.y
+    let rz = p.z - eye.z
+
+    let sc = cam.pitch_rad.sin_cos()
+    let sin_p = sc.0
+    let cos_p = sc.1
+
+    let cx = rx
+    let cy = ry * cos_p + rz * sin_p
+    let cz = -ry * sin_p + rz * cos_p
+
+    if cz <= 0.25 {
+        return Projected { visible: false, sx: 0.0, sy: 0.0, depth: cz, scale: 0.0 }
+    }
+
+    let half_w = vp_w.to_f32() * 0.5
+    let half_h = vp_h.to_f32() * 0.5
+    let focal = half_h / (cam.fov_y * 0.5).tan()
+    let scale = focal / cz
+    Projected {
+        visible: true
+        sx: half_w + cx * scale
+        sy: half_h - cy * scale
+        depth: cz
+        scale
+    }
+}
+
+/// 2D ground terrain map rendered in 3D perspective (`y = 0` plane).
+pub struct GroundMap {
+    pub width: u32
+    pub height: u32
+    pub tiles: Vec<u8>
+}
+
+pub fn GroundMap.new(width: u32, height: u32, fill: u8) -> GroundMap {
+    GroundMap { width, height, tiles: Vec.filled<u8>(width.to_u64() * height.to_u64(), fill) }
+}
+
+pub fn GroundMap.get(map: GroundMap, x: i32, z: i32) -> u8 {
+    if x < 0 || z < 0 { return 6 }
+    let ux = x.to_u32()
+    let uz = z.to_u32()
+    if ux >= map.width || uz >= map.height { return 6 }
+    map.tiles[uz.to_u64() * map.width.to_u64() + ux.to_u64()]
+}
+
+pub fn GroundMap.set(mut map: GroundMap, x: u32, z: u32, tile: u8) {
+    if x >= map.width || z >= map.height { return }
+    map.tiles[z.to_u64() * map.width.to_u64() + x.to_u64()] = tile
+}
+
+@overflow(wrap)
+priv fn tile_hash(x: i32, z: i32) -> u32 {
+    let h = (x.to_u32() * 374761393u32) ^ (z.to_u32() * 668265263u32)
+    (h ^ (h >> 13)) * 1274126177u32
+}
+
+/// Procedural 16x16 pixel-art ground texel sampler for Octopath-style highland shrine terrain.
+priv fn sample_ground_texel(tile: u8, wx: f32, wz: f32, time: f32) -> senjin.color.Color {
+    let tx = (wx.floor()).to_i32()
+    let tz = (wz.floor()).to_i32()
+    let fx = wx - wx.floor()
+    let fz = wz - wz.floor()
+    let u = senjin.math.clamp_i32((fx * 16.0).to_i32(), 0, 15)
+    let v = senjin.math.clamp_i32((fz * 16.0).to_i32(), 0, 15)
+    let h = tile_hash(tx * 16 + u, tz * 16 + v)
+
+    match tile {
+        // 0: Highland grass
+        0 => {
+            let blade = (h & 7) == 0
+            let dark = (h & 15) == 3
+            if blade {
+                senjin.color.rgb(86, 134, 78)
+            } else if dark {
+                senjin.color.rgb(46, 84, 52)
+            } else {
+                senjin.color.rgb(64, 108, 64)
+            }
+        },
+        // 1: Weathered cobblestone road
+        1 => {
+            let row = v / 4
+            let off = (row % 2) * 4
+            let mortar = (v % 4 == 0) || ((u + off) % 8 == 0)
+            if mortar {
+                senjin.color.rgb(64, 62, 68)
+            } else {
+                let stone_var = ((tile_hash(tx * 4 + (u + off) / 8, tz * 4 + row) & 7).to_i32() - 3) * 6
+                senjin.color.rgb(
+                    senjin.math.clamp_i32(138 + stone_var, 80, 185).to_u8(),
+                    senjin.math.clamp_i32(130 + stone_var, 76, 178).to_u8(),
+                    senjin.math.clamp_i32(122 + stone_var, 74, 172).to_u8(),
+                )
+            }
+        },
+        // 2: Ancient Shrine Plaza carved flagstone with gold inlay
+        2 => {
+            let border = u == 0 || v == 0 || u == 15 || v == 15
+            let inlay = (u == 2 || u == 13) && v >= 2 && v <= 13 || (v == 2 || v == 13) && u >= 2 && u <= 13
+            if border {
+                senjin.color.rgb(58, 60, 74)
+            } else if inlay {
+                senjin.color.rgb(178, 152, 92)
+            } else {
+                let grain = (h & 3).to_i32() * 4
+                senjin.color.rgb((118 + grain).to_u8(), (122 + grain).to_u8(), (138 + grain).to_u8())
+            }
+        },
+        // 3: Wildflower meadow
+        3 => {
+            let fl = h & 31
+            if fl == 1 {
+                senjin.color.rgb(244, 212, 92)
+            } else if fl == 2 {
+                senjin.color.rgb(214, 146, 232)
+            } else if fl == 3 {
+                senjin.color.rgb(245, 240, 230)
+            } else if (h & 7) == 0 {
+                senjin.color.rgb(92, 144, 82)
+            } else {
+                senjin.color.rgb(68, 114, 68)
+            }
+        },
+        // 4: Mossy ruin floor
+        4 => {
+            let crack = (u == 7 && v > 3) || (v == 9 && u < 11)
+            let moss = (h & 7) < 2 && (u < 5 || v > 10)
+            if crack {
+                senjin.color.rgb(42, 46, 52)
+            } else if moss {
+                senjin.color.rgb(66, 118, 70)
+            } else {
+                senjin.color.rgb(104, 108, 116)
+            }
+        },
+        // 5: Moonlit shrine water with animated ripple glint
+        5 => {
+            let wave = ((wx * 3.0 + wz * 2.0 + time * 2.4).sin() > 0.72) && ((u + v) % 4 == 0)
+            if wave {
+                senjin.color.rgb(156, 206, 236)
+            } else {
+                senjin.color.rgb(42, 82, 128)
+            }
+        },
+        // 6: Dark forest border
+        _ => {
+            let needle = (h & 7) == 0
+            if needle {
+                senjin.color.rgb(36, 58, 42)
+            } else {
+                senjin.color.rgb(26, 42, 34)
+            }
+        },
+    }
+}
+
+/// Renders the twilight sky, mountain silhouettes, and perspective-projected lit ground plane.
+pub fn render_sky_and_ground(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: DioramaCamera,
+    map: GroundMap,
+    env: senjin.lighting.LightEnv,
+    time: f32,
+) {
+    let w = fb.width.to_i32()
+    let h = fb.height.to_i32()
+    if w <= 0 || h <= 0 { return }
+
+    let stride = fb.width.to_u64()
+    let half_w = w.to_f32() * 0.5
+    let half_h = h.to_f32() * 0.5
+    let focal = half_h / (cam.fov_y * 0.5).tan()
+    let sc = cam.pitch_rad.sin_cos()
+    let sin_p = sc.0
+    let cos_p = sc.1
+    let eye = cam.eye_pos()
+
+    // Sky colors (Octopath golden-dusk twilight)
+    let sky_zenith = senjin.color.rgb(20, 22, 46)
+    let sky_mid = senjin.color.rgb(54, 42, 78)
+    let sky_horizon = senjin.color.rgb(142, 86, 94)
+    let mtn_far = senjin.color.rgb(38, 34, 62)
+    let mtn_near = senjin.color.rgb(26, 28, 48)
+
+    // Pre-allocated scanline active light slice (indices into env.lights)
+    let active_lights: Vec<u64> = []
+
+    let y: i32 = 0
+    while y < h {
+        let ny = half_h - y.to_f32()
+        let dy = ny * cos_p - focal * sin_p
+        let row = y.to_u64() * stride
+
+        if dy >= -0.002 {
+            // Sky + layered distant mountain silhouettes
+            let t = senjin.math.clamp_f32(y.to_f32() / (half_h * 0.7), 0.0, 1.0)
+            let sky_c = if t < 0.55 {
+                senjin.color.lerp(sky_zenith, sky_mid, t / 0.55)
+            } else {
+                senjin.color.lerp(sky_mid, sky_horizon, (t - 0.55) / 0.45)
+            }
+            let x: i32 = 0
+            while x < w {
+                let fx = x.to_f32() + cam.target_x * 6.0
+                let ridge1 = 22.0 + (fx * 0.015).sin() * 11.0 + (fx * 0.037).cos() * 6.0
+                let ridge2 = 12.0 + (fx * 0.025 + 1.4).sin() * 7.0 + (fx * 0.061).cos() * 4.0
+                let dist_above_hor = ((half_h - focal * (sin_p / cos_p)) - y.to_f32()).abs()
+                let px_c = if dist_above_hor < ridge2 {
+                    mtn_near
+                } else if dist_above_hor < ridge1 {
+                    mtn_far
+                } else {
+                    sky_c
+                }
+                fb.pixels[row + x.to_u64()] = px_c.to_argb()
+                x += 1
+            }
+        } else {
+            // Ground plane y = 0 intersection
+            let t = -eye.y / dy
+            let dz = ny * sin_p + focal * cos_p
+            let wz = eye.z + t * dz
+            let cz = t * focal
+            let fog_t = senjin.lighting.fog_factor(env, cz)
+
+            // Filter lights affecting this scanline's Z coordinate
+            active_lights.clear()
+            for li in 0..env.lights.len() {
+                let l = env.lights[li]
+                let ldz = wz - l.pos.z
+                if ldz * ldz + l.pos.y * l.pos.y < l.radius * l.radius {
+                    active_lights.push(li)
+                }
+            }
+
+            let wx = eye.x - half_w * t
+            let tz_i = wz.floor().to_i32()
+            let x: i32 = 0
+            while x < w {
+                let tx_i = wx.floor().to_i32()
+                let tile = map.get(tx_i, tz_i)
+                let albedo = sample_ground_texel(tile, wx, wz, time)
+
+                let lr = env.ambient.r
+                let lg = env.ambient.g
+                let lb = env.ambient.b
+                for li in active_lights {
+                    let l = env.lights[li]
+                    let ldx = wx - l.pos.x
+                    let ldy = -l.pos.y
+                    let ldz = wz - l.pos.z
+                    let r2 = l.radius * l.radius
+                    let d2 = ldx * ldx + ldy * ldy + ldz * ldz
+                    if d2 < r2 && r2 > 0.0001 {
+                        let att = 1.0 - (d2 / r2)
+                        let fall = att * att * l.intensity
+                        lr += (l.color.r.to_f32() / 255.0) * fall
+                        lg += (l.color.g.to_f32() / 255.0) * fall
+                        lb += (l.color.b.to_f32() / 255.0) * fall
+                    }
+                }
+                let lit = senjin.lighting.LightRgb {
+                    r: senjin.math.clamp_f32(lr, 0.0, 2.2)
+                    g: senjin.math.clamp_f32(lg, 0.0, 2.2)
+                    b: senjin.math.clamp_f32(lb, 0.0, 2.2)
+                }
+                let final_c = senjin.lighting.shade_color(albedo, lit, env.fog_color, fog_t)
+                fb.pixels[row + x.to_u64()] = final_c.to_argb()
+                wx += t
+                x += 1
+            }
+        }
+        y += 1
+    }
+}
+
+/// Depth-sortable 2.5D vertical billboard sprite anchored at its bottom-center `(pos.x, pos.y, pos.z)`.
+@derive(Copy, Show)
+pub struct BillboardItem {
+    pub pos: senjin.math.Vec3
+    pub sprite_id: u32
+    pub world_w: f32
+    pub world_h: f32
+    pub flip_x: bool = false
+    pub flash_t: f32 = 0.0
+    pub fullbright: bool = false
+    pub shadow_radius: f32 = 0.35
+    pub hp_ratio: f32 = -1.0
+    pub opacity: u8 = 255
+}
+
+/// Renders a perspective-projected ring on the `y = 0` ground plane (aura / nova / telegraph).
+pub fn draw_ground_ring(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: DioramaCamera,
+    center_x: f32,
+    center_z: f32,
+    radius: f32,
+    segments: i32,
+    color: senjin.color.Color,
+) {
+    if segments < 6 || radius <= 0.02 { return }
+    let step = std.f32.TAU / segments.to_f32()
+    let i: i32 = 0
+    while i < segments {
+        let a0 = i.to_f32() * step
+        let a1 = (i + 1).to_f32() * step
+        let sc0 = a0.sin_cos()
+        let sc1 = a1.sin_cos()
+        let p0 = cam.project(senjin.math.Vec3.new(center_x + sc0.1 * radius, 0.04, center_z + sc0.0 * radius), fb.width, fb.height)
+        let p1 = cam.project(senjin.math.Vec3.new(center_x + sc1.1 * radius, 0.04, center_z + sc1.0 * radius), fb.width, fb.height)
+        if p0.visible && p1.visible {
+            senjin.render2d.draw_line(mut fb, p0.sx.to_i32(), p0.sy.to_i32(), p1.sx.to_i32(), p1.sy.to_i32(), color)
+        }
+        i += 1
+    }
+}
+
+/// Renders a vertical glowing beam (sky lightning strike) anchored at `(wx, 0, wz)`.
+pub fn draw_sky_beam(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: DioramaCamera,
+    wx: f32,
+    wz: f32,
+    height: f32,
+    width_px: i32,
+    core_color: senjin.color.Color,
+    glow_color: senjin.color.Color,
+) {
+    let bot = cam.project(senjin.math.Vec3.new(wx, 0.05, wz), fb.width, fb.height)
+    let top = cam.project(senjin.math.Vec3.new(wx, height, wz), fb.width, fb.height)
+    if !bot.visible || !top.visible { return }
+    let x = bot.sx.round().to_i32()
+    let y0 = top.sy.round().to_i32()
+    let y1 = bot.sy.round().to_i32()
+    let h = y1 - y0
+    if h <= 0 { return }
+    senjin.render2d.fill_rect(mut fb, x - width_px, y0, width_px * 2 + 1, h, glow_color)
+    let core_w = if width_px > 2 { width_px / 2 } else { 1 }
+    senjin.render2d.fill_rect(mut fb, x - core_w, y0, core_w * 2 + 1, h, core_color)
+    senjin.postfx.draw_additive_glow(mut fb, x, y1, (bot.scale * 0.9).to_i32(), glow_color, 0.95)
+}
+
+/// Sorts billboards back-to-front by camera depth and renders grounded shadows, sprites, and HP pips.
+pub fn render_billboards(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: DioramaCamera,
+    items: [BillboardItem],
+    sprites: [senjin.render2d.Sprite],
+    env: senjin.lighting.LightEnv,
+) {
+    let order: Vec<u64> = []
+    let depths: Vec<f32> = []
+    for i in 0..items.len() {
+        let proj = cam.project(items[i].pos, fb.width, fb.height)
+        if proj.visible && proj.depth < env.fog_end + 3.0 {
+            order.push(i)
+            depths.push(proj.depth)
+        }
+    }
+
+    // Insertion sort descending by camera depth (painter's order: far -> near)
+    let i: u64 = 1
+    while i < order.len() {
+        let key_idx = order[i]
+        let key_d = depths[i]
+        let j = i
+        while j > 0 && depths[j - 1] < key_d {
+            order[j] = order[j - 1]
+            depths[j] = depths[j - 1]
+            j -= 1
+        }
+        order[j] = key_idx
+        depths[j] = key_d
+        i += 1
+    }
+
+    for oi in 0..order.len() {
+        let item = items[order[oi]]
+        let sp_idx = item.sprite_id.to_u64()
+        if sp_idx >= sprites.len() { continue }
+
+        let proj = cam.project(item.pos, fb.width, fb.height)
+        if !proj.visible { continue }
+
+        // Ground shadow ellipse directly underneath the billboard at y = 0
+        if item.shadow_radius > 0.01 {
+            let gnd = cam.project(senjin.math.Vec3.new(item.pos.x, 0.0, item.pos.z), fb.width, fb.height)
+            if gnd.visible {
+                let rx = (item.shadow_radius * gnd.scale).round().to_i32()
+                let ry = (rx.to_f32() * 0.42).round().to_i32()
+                if rx >= 2 && ry >= 1 {
+                    senjin.render2d.fill_ellipse(
+                        mut fb,
+                        gnd.sx.round().to_i32(),
+                        gnd.sy.round().to_i32(),
+                        rx,
+                        ry,
+                        senjin.color.rgba(10, 12, 20, 118),
+                    )
+                }
+            }
+        }
+
+        let dst_w = (item.world_w * proj.scale).round().to_i32()
+        let dst_h = (item.world_h * proj.scale).round().to_i32()
+        let dst_x = proj.sx.round().to_i32() - dst_w / 2
+        let dst_y = proj.sy.round().to_i32() - dst_h
+
+        let light = if item.fullbright {
+            senjin.lighting.LightRgb { r: 1.15, g: 1.15, b: 1.15 }
+        } else {
+            let sample_p = senjin.math.Vec3.new(item.pos.x, item.pos.y + item.world_h * 0.45, item.pos.z)
+            senjin.lighting.sample_point(env, sample_p)
+        }
+        let fog_t = senjin.lighting.fog_factor(env, proj.depth)
+
+        senjin.render2d.blit_sprite_hd2d(
+            mut fb,
+            sprites[sp_idx],
+            dst_x,
+            dst_y,
+            dst_w,
+            dst_h,
+            item.flip_x,
+            light,
+            env.fog_color,
+            fog_t,
+            item.flash_t,
+            item.opacity,
+        )
+
+        // Optional mini HP bar above damaged enemies
+        if item.hp_ratio >= 0.0 && item.hp_ratio < 0.999 && dst_w >= 8 {
+            let bar_w = senjin.math.clamp_i32(dst_w, 10, 26)
+            let bx = proj.sx.round().to_i32() - bar_w / 2
+            let by = dst_y - 4
+            let fill_w = (bar_w.to_f32() * senjin.math.clamp_f32(item.hp_ratio, 0.0, 1.0)).round().to_i32()
+            senjin.render2d.fill_rect(mut fb, bx - 1, by - 1, bar_w + 2, 4, senjin.color.rgba(12, 12, 18, 210))
+            senjin.render2d.fill_rect(mut fb, bx, by, fill_w, 2, senjin.color.rgb(236, 72, 72))
+        }
+    }
+}
+
+/// Renders 3D particles and floating combat text through `DioramaCamera`.
+pub fn render_particles(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cam: DioramaCamera,
+    ps: senjin.particles.ParticleSystem,
+) {
+    for p in ps.particles {
+        let proj = cam.project(p.pos, fb.width, fb.height)
+        if !proj.visible { continue }
+        let r = senjin.math.clamp_i32((p.size * proj.scale).round().to_i32(), 1, 6)
+        let c = p.current_color()
+        let cx = proj.sx.round().to_i32()
+        let cy = proj.sy.round().to_i32()
+        if p.additive {
+            let py = cy - r
+            while py <= cy + r {
+                let px = cx - r
+                while px <= cx + r {
+                    fb.add_pixel(px, py, c)
+                    px += 1
+                }
+                py += 1
+            }
+        } else {
+            senjin.render2d.fill_rect(mut fb, cx - r, cy - r, r * 2 + 1, r * 2 + 1, c)
+        }
+    }
+
+    for ft in ps.texts {
+        let proj = cam.project(ft.pos, fb.width, fb.height)
+        if !proj.visible { continue }
+        let tw = senjin.font.measure_text_width(ft.text, ft.scale)
+        let tx = proj.sx.round().to_i32() - tw / 2
+        let ty = proj.sy.round().to_i32()
+        // Crisp 1px shadow for legibility
+        senjin.font.draw_text(mut fb, tx + 1, ty + 1, ft.text, ft.scale, senjin.color.rgba(10, 10, 16, 220))
+        senjin.font.draw_text(mut fb, tx, ty, ft.text, ft.scale, ft.color)
+    }
+}

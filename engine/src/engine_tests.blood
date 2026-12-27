@@ -1,0 +1,322 @@
+namespace senjin.tests
+
+test "vec2 operations and normalization" {
+    let a = senjin.math.Vec2.new(3.0, 4.0)
+    assert (a.len() - 5.0).abs() < 0.001
+    let n = a.normalized()
+    assert (n.len() - 1.0).abs() < 0.001
+    let r = senjin.math.Vec2.new(1.0, 0.0).rotate(std.f32.HALF_PI)
+    assert r.x.abs() < 0.001
+    assert (r.y - 1.0).abs() < 0.001
+}
+
+test "color packing and alpha blending" {
+    let c = senjin.color.rgba(100, 150, 200, 255)
+    let packed = c.to_argb()
+    assert packed == 0xFF6496C8u32
+    assert senjin.color.from_argb(packed) == c
+
+    let dst = senjin.color.rgb(0, 0, 0).to_argb()
+    let blended = senjin.color.blend_argb(dst, senjin.color.rgba(255, 0, 0, 128))
+    let out = senjin.color.from_argb(blended)
+    assert out.r >= 127 && out.r <= 129
+    assert out.g == 0 && out.b == 0
+}
+
+test "framebuffer clipping and ppm export" {
+    let fb = senjin.framebuffer.Framebuffer.new(4, 3)
+    fb.clear(senjin.color.rgb(10, 20, 30))
+    fb.set_pixel(1, 1, senjin.color.RED)
+    fb.set_pixel(-1, 0, senjin.color.WHITE)
+    fb.set_pixel(99, 99, senjin.color.WHITE)
+    assert fb.get_pixel_argb(1, 1) == senjin.color.RED.to_argb()
+    assert fb.get_pixel_argb(0, 0) == senjin.color.rgb(10, 20, 30).to_argb()
+
+    let ppm = fb.to_ppm()
+    // Header "P6\n4 3\n255\n" is 11 bytes + 12 pixels * 3 = 47 bytes.
+    assert ppm.len() == 47
+}
+
+test "2d primitives and camera round trip" {
+    let fb = senjin.framebuffer.Framebuffer.new(32, 32)
+    fb.clear(senjin.color.BLACK)
+    senjin.render2d.fill_rect(mut fb, 4, 4, 8, 6, senjin.color.GREEN)
+    assert fb.get_pixel_argb(5, 5) == senjin.color.GREEN.to_argb()
+    assert fb.get_pixel_argb(3, 5) == senjin.color.BLACK.to_argb()
+
+    senjin.render2d.fill_triangle(mut fb, 16, 4, 28, 28, 4, 28, senjin.color.BLUE)
+    assert fb.get_pixel_argb(16, 20) == senjin.color.BLUE.to_argb()
+
+    let cam = senjin.render2d.Camera2D.new(senjin.math.Vec2.new(2.5, 3.5), 16.0)
+    let pt = senjin.math.Vec2.new(4.0, 5.0)
+    let scr = cam.world_to_screen(pt, 64, 64)
+    let back = cam.screen_to_world(scr, 64, 64)
+    assert (back.x - pt.x).abs() < 0.1
+    assert (back.y - pt.y).abs() < 0.1
+}
+
+test "2.5d dda raycaster hits expected wall and distance" {
+    let map = senjin.render25d.TileMap.new(6, 6)
+    let x: u32 = 0
+    while x < 6 {
+        map.set(x, 0, 1)
+        map.set(x, 5, 1)
+        map.set(0, x, 2)
+        map.set(5, x, 3)
+        x += 1
+    }
+
+    let origin = senjin.math.Vec2.new(1.5, 2.5)
+    let hit = senjin.render25d.cast_ray(map, origin, senjin.math.Vec2.new(1.0, 0.0), 20.0)
+    assert hit.hit
+    assert hit.tile == 3
+    assert (hit.dist - 3.5).abs() < 0.01
+
+    // Collision sliding stops on X wall while allowing Y motion.
+    let moved = map.try_move(senjin.math.Vec2.new(4.6, 2.5), senjin.math.Vec2.new(0.5, 0.25), 0.25)
+    assert (moved.x - 4.6).abs() < 0.001
+    assert (moved.y - 2.75).abs() < 0.001
+}
+
+test "2.5d raycast and isometric renders populate framebuffer" {
+    let map = senjin.render25d.TileMap.new(5, 5)
+    let i: u32 = 0
+    while i < 5 {
+        map.set(i, 0, 1)
+        map.set(i, 4, 1)
+        map.set(0, i, 2)
+        map.set(4, i, 3)
+        i += 1
+    }
+    let fb = senjin.framebuffer.Framebuffer.new(64, 48)
+    let cam = senjin.render25d.Camera25D { pos: senjin.math.Vec2.new(2.5, 2.5), angle: 0.0 }
+    let billboards: Vec<senjin.render25d.Billboard> = []
+    let sprites: Vec<senjin.render2d.Sprite> = []
+    senjin.render25d.render_raycast_scene(
+        mut fb,
+        map,
+        cam,
+        billboards,
+        sprites,
+        senjin.color.rgb(20, 30, 60),
+        senjin.color.rgb(60, 80, 110),
+        senjin.color.rgb(70, 60, 50),
+        senjin.color.rgb(30, 26, 24),
+    )
+    // Center pixel should be shaded wall (not pure black) and depth recorded.
+    assert fb.depth[32] > 1.0 && fb.depth[32] < 3.0
+    assert fb.get_pixel_argb(32, 24) != 0xFF000000u32
+
+    // Isometric box projection test.
+    fb.clear(senjin.color.BLACK)
+    let iso = senjin.render25d.IsoCamera { origin_x: 32, origin_y: 12, tile_w: 16, tile_h: 8, elev_h: 10 }
+    senjin.render25d.draw_iso_box(
+        mut fb,
+        iso,
+        1.0,
+        1.0,
+        0.0,
+        1.0,
+        senjin.color.GOLD,
+        senjin.color.RED,
+        senjin.color.BLUE,
+    )
+    let top_center = senjin.render25d.iso_project(iso, 1.5, 1.5, 1.0)
+    assert fb.get_pixel_argb(top_center.x, top_center.y) == senjin.color.GOLD.to_argb()
+}
+
+test "input edge transitions and fixed clock steps" {
+    let inp = senjin.input.InputState.new()
+    inp.advance(senjin.input.KEY_W | senjin.input.KEY_SPACE, 10, 20, 1, false)
+    assert inp.is_down(senjin.input.Key.W)
+    assert inp.just_pressed(senjin.input.Key.W)
+    assert !inp.just_released(senjin.input.Key.W)
+
+    inp.advance(senjin.input.KEY_W, 12, 22, 0, false)
+    assert inp.is_down(senjin.input.Key.W)
+    assert !inp.just_pressed(senjin.input.Key.W)
+    assert inp.just_released(senjin.input.Key.Space)
+
+    let clk = senjin.time.FixedClock.new(60.0)
+    clk.begin_frame(0.051) // 3 full 60 Hz steps with float margin
+    let steps: u64 = 0
+    while clk.consume_step() {
+        steps += 1
+    }
+    assert steps == 3
+    assert clk.tick_count == 3
+}
+
+test "bitmap font draws visible pixels" {
+    let fb = senjin.framebuffer.Framebuffer.new(40, 16)
+    fb.clear(senjin.color.BLACK)
+    senjin.font.draw_text(mut fb, 2, 2, "SENJIN", 1, senjin.color.WHITE)
+    assert senjin.font.measure_text_width("SENJIN", 1) == 35
+    let lit: u64 = 0
+    for p in fb.pixels {
+        if p == senjin.color.WHITE.to_argb() {
+            lit += 1
+        }
+    }
+    assert lit > 20
+}
+
+test "seeded rng produces deterministic values in range" {
+    let a = senjin.rand.Rng.new(12345)
+    let b = senjin.rand.Rng.new(12345)
+    let i: u32 = 0
+    while i < 16 {
+        assert a.next_u64() == b.next_u64()
+        let f = a.range_f32(-2.0, 5.0)
+        let _ = b.range_f32(-2.0, 5.0)
+        assert f >= -2.0 && f <= 5.0
+        i += 1
+    }
+}
+
+test "dynamic point lights illuminate nearby points" {
+    let env = senjin.lighting.LightEnv.twilight()
+    let base_l = senjin.lighting.sample_point(env, senjin.math.Vec3.new(0.0, 0.0, 0.0))
+    env.add_light(senjin.lighting.PointLight {
+        pos: senjin.math.Vec3.new(0.0, 1.0, 0.0)
+        color: senjin.color.rgb(255, 190, 80)
+        radius: 5.0
+        intensity: 1.5
+    })
+    let near_l = senjin.lighting.sample_point(env, senjin.math.Vec3.new(0.5, 0.0, 0.0))
+    let far_l = senjin.lighting.sample_point(env, senjin.math.Vec3.new(20.0, 0.0, 0.0))
+    assert near_l.r > base_l.r + 0.5
+    assert (far_l.r - base_l.r).abs() < 0.001
+}
+
+test "particles simulate gravity and expire cleanly" {
+    let ps = senjin.particles.ParticleSystem.new(64)
+    let rng = senjin.rand.Rng.new(99)
+    ps.spawn_burst(
+        mut rng,
+        senjin.math.Vec3.new(1.0, 0.5, 1.0),
+        12,
+        1.0,
+        3.0,
+        senjin.color.GOLD,
+        senjin.color.RED,
+        0.1,
+        true,
+    )
+    ps.spawn_text(senjin.math.Vec3.new(1.0, 1.0, 1.0), "42", senjin.color.WHITE, 1)
+    assert ps.particles.len() == 12
+    assert ps.texts.len() == 1
+    let step: u32 = 0
+    while step < 60 {
+        ps.update(1.0 / 30.0)
+        step += 1
+    }
+    assert ps.particles.is_empty()
+    assert ps.texts.is_empty()
+}
+
+test "hd2d diorama camera projects ground, billboards, and postfx" {
+    let cam = senjin.hd2d.DioramaCamera.new(4.0, 4.0)
+    let center = cam.project(senjin.math.Vec3.new(4.0, 0.0, 4.0), 120, 80)
+    assert center.visible
+    assert (center.sx - 60.0).abs() < 0.5
+    assert (center.sy - 40.0).abs() < 0.5
+
+    let map = senjin.hd2d.GroundMap.new(8, 8, 0)
+    map.set(4, 4, 2)
+    let env = senjin.lighting.LightEnv.twilight()
+    env.add_light(senjin.lighting.PointLight {
+        pos: senjin.math.Vec3.new(4.0, 1.2, 4.0)
+        color: senjin.color.GOLD
+        radius: 6.0
+        intensity: 1.4
+    })
+
+    let fb = senjin.framebuffer.Framebuffer.new(120, 80)
+    senjin.hd2d.render_sky_and_ground(mut fb, cam, map, env, 0.5)
+    assert fb.get_pixel_argb(60, 40) != 0xFF000000u32
+
+    let sp = senjin.render2d.Sprite.new(8, 8)
+    let y: u32 = 0
+    while y < 8 {
+        let x: u32 = 0
+        while x < 8 {
+            sp.set_pixel(x, y, senjin.color.CYAN)
+            x += 1
+        }
+        y += 1
+    }
+    let sprites: Vec<senjin.render2d.Sprite> = []
+    sprites.push(sp)
+    let items: Vec<senjin.hd2d.BillboardItem> = []
+    items.push(senjin.hd2d.BillboardItem {
+        pos: senjin.math.Vec3.new(4.0, 0.0, 4.0)
+        sprite_id: 0
+        world_w: 1.0
+        world_h: 1.2
+    })
+    senjin.hd2d.render_billboards(mut fb, cam, items, sprites, env)
+    senjin.postfx.apply_tilt_shift_dof(mut fb, 0.54, 0.24, 2)
+    senjin.postfx.apply_vignette(mut fb, 0.45)
+    assert fb.get_pixel_argb(60, 36) != 0xFF000000u32
+}
+
+test "mouse button transitions, delta, wheel, and hit-test" {
+    let inp = senjin.input.InputState.new()
+    inp.advance_with_wheel(0, 100, 50, senjin.input.MOUSE_LEFT, 2, false)
+    assert inp.mouse_down(senjin.input.MouseButton.Left)
+    assert inp.mouse_just_pressed(senjin.input.MouseButton.Left)
+    assert !inp.mouse_down(senjin.input.MouseButton.Right)
+    assert inp.mouse_wheel == 2
+    assert inp.mouse_in_rect(90, 40, 20, 20)
+    assert !inp.mouse_in_rect(0, 0, 10, 10)
+
+    inp.clear_edges()
+    assert !inp.mouse_just_pressed(senjin.input.MouseButton.Left)
+    assert inp.mouse_down(senjin.input.MouseButton.Left)
+    assert inp.mouse_wheel == 0
+
+    inp.advance_with_wheel(0, 114, 62, senjin.input.MOUSE_RIGHT, -1, false)
+    assert inp.mouse_just_released(senjin.input.MouseButton.Left)
+    assert inp.mouse_just_pressed(senjin.input.MouseButton.Right)
+    let delta = inp.mouse_delta()
+    assert delta.x == 14 && delta.y == 12
+    assert inp.mouse_wheel == -1
+}
+
+test "isometric camera world-screen round trip and wasd direction mapping" {
+    let cam = senjin.iso.IsoCamera.new(10.0, 10.0)
+    cam.zoom = 1.25
+
+    // Round-trip projection <-> unprojection on raised dais elevation y = 0.25
+    let pt = senjin.math.Vec3.new(12.3, 0.25, 8.7)
+    let scr = cam.world_to_screen_i(pt, 480, 270)
+    let back = cam.screen_to_ground(scr.x, scr.y, 0.25, 480, 270)
+    assert (back.x - pt.x).abs() < 0.08
+    assert (back.y - pt.z).abs() < 0.08
+
+    // Screen-aligned WASD: pressing D (+x) moves purely right on screen (dy == 0, dx > 0)
+    let right_dir = senjin.iso.wasd_to_iso_dir(1.0, 0.0)
+    let s0 = cam.world_to_screen(senjin.math.Vec3.new(10.0, 0.0, 10.0), 480, 270)
+    let s1 = cam.world_to_screen(senjin.math.Vec3.new(10.0 + right_dir.x, 0.0, 10.0 + right_dir.y), 480, 270)
+    assert s1.x > s0.x + 10.0
+    assert (s1.y - s0.y).abs() < 0.01
+
+    // Isometric map floor + extruded block rendering
+    let map = senjin.iso.IsoMap.new(6, 6, senjin.iso.TILE_STONE)
+    map.set_cell(3, 3, senjin.iso.TILE_WALL, 1.5, true)
+    let env = senjin.lighting.LightEnv.twilight()
+    env.add_light(senjin.lighting.PointLight {
+        pos: senjin.math.Vec3.new(2.5, 1.2, 2.5)
+        color: senjin.color.GOLD
+        radius: 5.0
+        intensity: 1.4
+    })
+    let fb = senjin.framebuffer.Framebuffer.new(160, 90)
+    let cam2 = senjin.iso.IsoCamera.new(2.5, 2.5)
+    senjin.iso.render_iso_floor(mut fb, cam2, map, env, 0.2)
+    let items: Vec<senjin.iso.IsoSpriteItem> = []
+    let sprites: Vec<senjin.render2d.Sprite> = []
+    senjin.iso.render_iso_solids_and_sprites(mut fb, cam2, map, items, sprites, env, 2.0, 2.0)
+    assert fb.get_pixel_argb(80, 45) != 0xFF000000u32
+}

@@ -1,0 +1,9 @@
+.blood/
+build/
+*.ppm
+*.o
+*.so
+*.dylib
+*.a
+senjin-demo
+senjin-arpg

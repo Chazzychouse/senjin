@@ -1,0 +1,189 @@
+namespace senjin.postfx
+
+/// Soft additive radial glow halo (torches, lanterns, fireballs, magic aura).
+pub fn draw_additive_glow(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    color: senjin.color.Color,
+    strength: f32,
+) {
+    if radius <= 1 || strength <= 0.001 { return }
+    let w = fb.width.to_i32()
+    let h = fb.height.to_i32()
+    let x0 = senjin.math.clamp_i32(cx - radius, 0, w - 1)
+    let x1 = senjin.math.clamp_i32(cx + radius, 0, w - 1)
+    let y0 = senjin.math.clamp_i32(cy - radius, 0, h - 1)
+    let y1 = senjin.math.clamp_i32(cy + radius, 0, h - 1)
+    if x0 > x1 || y0 > y1 { return }
+
+    let inv_r2 = 1.0 / (radius * radius).to_f32()
+    let cr = color.r.to_f32() * strength
+    let cg = color.g.to_f32() * strength
+    let cb = color.b.to_f32() * strength
+    let stride = fb.width.to_u64()
+
+    let py = y0
+    while py <= y1 {
+        let dy = py - cy
+        let dy2 = dy * dy
+        let row = py.to_u64() * stride
+        let px = x0
+        while px <= x1 {
+            let dx = px - cx
+            let d2 = (dx * dx + dy2).to_f32() * inv_r2
+            if d2 < 1.0 {
+                let fall = (1.0 - d2) * (1.0 - d2)
+                let idx = row + px.to_u64()
+                let dst = fb.pixels[idx]
+                let dr = ((dst >> 16) & 0xFF).to_i32()
+                let dg = ((dst >> 8) & 0xFF).to_i32()
+                let db = (dst & 0xFF).to_i32()
+                let nr = senjin.math.clamp_i32(dr + (cr * fall).to_i32(), 0, 255).to_u32()
+                let ng = senjin.math.clamp_i32(dg + (cg * fall).to_i32(), 0, 255).to_u32()
+                let nb = senjin.math.clamp_i32(db + (cb * fall).to_i32(), 0, 255).to_u32()
+                fb.pixels[idx] = 0xFF000000u32 | (nr << 16) | (ng << 8) | nb
+            }
+            px += 1
+        }
+        py += 1
+    }
+}
+
+/// Octopath Traveler style tilt-shift Depth of Field blur on top (far) and bottom (near) bands.
+/// Uses `fb.scratch` with zero per-frame allocations.
+pub fn apply_tilt_shift_dof(
+    mut fb: senjin.framebuffer.Framebuffer,
+    focus_y_norm: f32,
+    focus_half_h_norm: f32,
+    max_radius: i32,
+) {
+    let w = fb.width.to_i32()
+    let h = fb.height.to_i32()
+    if w <= 2 || h <= 2 || max_radius <= 0 { return }
+
+    let stride = fb.width.to_u64()
+    let focus_y = focus_y_norm * h.to_f32()
+    let half_band = focus_half_h_norm * h.to_f32()
+    let inv_h = 1.0 / h.to_f32()
+
+    // Pass 1: horizontal blur into fb.scratch only on out-of-focus scanlines
+    let y: i32 = 0
+    while y < h {
+        let dist = (y.to_f32() - focus_y).abs() - half_band
+        let row = y.to_u64() * stride
+        if dist <= 0.0 {
+            let x: i32 = 0
+            while x < w {
+                let idx = row + x.to_u64()
+                fb.scratch[idx] = fb.pixels[idx]
+                x += 1
+            }
+        } else {
+            let blur_t = senjin.math.clamp_f32(dist * inv_h * 3.2, 0.0, 1.0)
+            let rad = (blur_t * max_radius.to_f32()).round().to_i32()
+            if rad <= 0 {
+                let x: i32 = 0
+                while x < w {
+                    let idx = row + x.to_u64()
+                    fb.scratch[idx] = fb.pixels[idx]
+                    x += 1
+                }
+            } else {
+                let x: i32 = 0
+                while x < w {
+                    let sr: u32 = 0
+                    let sg: u32 = 0
+                    let sb: u32 = 0
+                    let count: u32 = 0
+                    let dx = -rad
+                    while dx <= rad {
+                        let sx = senjin.math.clamp_i32(x + dx, 0, w - 1)
+                        let p = fb.pixels[row + sx.to_u64()]
+                        sr += (p >> 16) & 0xFF
+                        sg += (p >> 8) & 0xFF
+                        sb += p & 0xFF
+                        count += 1
+                        dx += 1
+                    }
+                    fb.scratch[row + x.to_u64()] =
+                        0xFF000000u32 | ((sr / count) << 16) | ((sg / count) << 8) | (sb / count)
+                    x += 1
+                }
+            }
+        }
+        y += 1
+    }
+
+    // Pass 2: vertical blur from fb.scratch back into fb.pixels on out-of-focus scanlines
+    let y2: i32 = 0
+    while y2 < h {
+        let dist = (y2.to_f32() - focus_y).abs() - half_band
+        if dist > 0.0 {
+            let blur_t = senjin.math.clamp_f32(dist * inv_h * 3.2, 0.0, 1.0)
+            let rad = (blur_t * max_radius.to_f32()).round().to_i32()
+            if rad > 0 {
+                let row = y2.to_u64() * stride
+                let x: i32 = 0
+                while x < w {
+                    let sr: u32 = 0
+                    let sg: u32 = 0
+                    let sb: u32 = 0
+                    let count: u32 = 0
+                    let dy = -rad
+                    while dy <= rad {
+                        let sy = senjin.math.clamp_i32(y2 + dy, 0, h - 1)
+                        let p = fb.scratch[sy.to_u64() * stride + x.to_u64()]
+                        sr += (p >> 16) & 0xFF
+                        sg += (p >> 8) & 0xFF
+                        sb += p & 0xFF
+                        count += 1
+                        dy += 1
+                    }
+                    fb.pixels[row + x.to_u64()] =
+                        0xFF000000u32 | ((sr / count) << 16) | ((sg / count) << 8) | (sb / count)
+                    x += 1
+                }
+            }
+        }
+        y2 += 1
+    }
+}
+
+/// Subtle cinematic vignette darkening around screen edges (classic HD-2D tabletop framing).
+pub fn apply_vignette(mut fb: senjin.framebuffer.Framebuffer, strength: f32) {
+    let w = fb.width.to_i32()
+    let h = fb.height.to_i32()
+    if w <= 0 || h <= 0 || strength <= 0.001 { return }
+
+    let half_w = w.to_f32() * 0.5
+    let half_h = h.to_f32() * 0.5
+    let inv_hw = 1.0 / half_w
+    let inv_hh = 1.0 / half_h
+    let stride = fb.width.to_u64()
+
+    let y: i32 = 0
+    while y < h {
+        let ny = (y.to_f32() - half_h) * inv_hh
+        let ny2 = ny * ny
+        let row = y.to_u64() * stride
+        let x: i32 = 0
+        while x < w {
+            let nx = (x.to_f32() - half_w) * inv_hw
+            let r2 = nx * nx + ny2
+            if r2 > 0.42 {
+                let v = senjin.math.clamp_f32((r2 - 0.42) * strength, 0.0, 0.68)
+                let keep = ((1.0 - v) * 256.0).to_u32()
+                let idx = row + x.to_u64()
+                let p = fb.pixels[idx]
+                let r = (((p >> 16) & 0xFF) * keep) >> 8
+                let g = (((p >> 8) & 0xFF) * keep) >> 8
+                let b = ((p & 0xFF) * keep) >> 8
+                fb.pixels[idx] = 0xFF000000u32 | (r << 16) | (g << 8) | b
+            }
+            x += 1
+        }
+        y += 1
+    }
+}

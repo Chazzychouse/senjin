@@ -1,0 +1,1627 @@
+namespace demo.game
+
+pub const WORLD_SIZE: u32 = 28
+
+/// View projection toggle: HD-2D Octopath Diorama (default) or 2D Top-Down Tactical view.
+@derive(Copy, Eq, Show)
+pub enum ViewMode {
+    Hd2dDiorama
+    TopDown2D
+}
+
+/// Game loop phase.
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Playing
+    LevelUp
+    GameOver
+}
+
+/// Survivors-style enemy archetype.
+@derive(Copy, Eq, Show)
+pub enum EnemyKind {
+    Slime
+    Skeleton
+    Wisp
+    Knight
+}
+
+/// Level-up upgrade cards.
+@derive(Copy, Eq, Show)
+pub enum UpgradeKind {
+    SpiritOrbs
+    SunfireBolts
+    RadiantNova
+    SkyLightning
+    SwiftBoots
+    MagnetAura
+    VitalityHeal
+}
+
+/// Static world scenery prop (pine trees, shrine pillars, glowing stone lanterns).
+@derive(Copy, Show)
+pub struct WorldProp {
+    pub x: f32
+    pub z: f32
+    pub sprite_id: u32
+    pub world_w: f32
+    pub world_h: f32
+    pub solid_radius: f32
+    pub is_lantern: bool
+    pub phase: f32
+}
+
+/// Active enemy unit swarming toward the hero.
+@derive(Copy, Show)
+pub struct Enemy {
+    pub kind: EnemyKind
+    pub pos: senjin.math.Vec2
+    pub knock_vel: senjin.math.Vec2
+    pub hp: f32
+    pub max_hp: f32
+    pub speed: f32
+    pub radius: f32
+    pub damage: f32
+    pub xp_value: u32
+    pub flash_t: f32
+    pub orb_hit_cd: f32
+    pub anim_phase: f32
+    pub facing_left: bool
+}
+
+/// Auto-fired Sunfire projectile.
+@derive(Copy, Show)
+pub struct Projectile {
+    pub pos: senjin.math.Vec2
+    pub vel: senjin.math.Vec2
+    pub damage: f32
+    pub life: f32
+    pub pierce: u32
+    pub trail_cd: f32
+}
+
+/// Collectible XP crystal or healing heart on the ground.
+@derive(Copy, Show)
+pub struct Pickup {
+    pub pos: senjin.math.Vec2
+    pub xp: u32
+    pub heal: f32
+    pub sprite_id: u32
+    pub phase: f32
+    pub magnetized: bool
+}
+
+/// Active visual effect for a Sky Lightning bolt or expanding Radiant Nova ring.
+@derive(Copy, Show)
+pub struct LightningFx {
+    pub x: f32
+    pub z: f32
+    pub timer: f32
+    pub max_timer: f32
+}
+
+@derive(Copy, Show)
+pub struct NovaFx {
+    pub x: f32
+    pub z: f32
+    pub radius: f32
+    pub max_radius: f32
+    pub timer: f32
+}
+
+/// Complete state of the HD-2D Bullet Heaven Survivors demo.
+pub struct GameState {
+    pub ground: senjin.hd2d.GroundMap
+    pub props: Vec<WorldProp>
+    pub sprites: Vec<senjin.render2d.Sprite>
+    pub camera: senjin.hd2d.DioramaCamera
+    pub particles: senjin.particles.ParticleSystem
+    pub rng: senjin.rand.Rng
+
+    pub view_mode: ViewMode
+    pub dof_enabled: bool
+    pub phase: Phase
+
+    // Hero stats
+    pub hero_pos: senjin.math.Vec2
+    pub hero_facing_left: bool
+    pub hero_walk_t: f32
+    pub hero_hp: f32
+    pub hero_max_hp: f32
+    pub hero_invuln_t: f32
+    pub hero_flash_t: f32
+    pub hero_speed: f32
+    pub pickup_radius: f32
+
+    // Progression
+    pub xp: u32
+    pub xp_next: u32
+    pub level: u32
+    pub kills: u32
+    pub wave: u32
+    pub elapsed: f32
+
+    // Weapons
+    pub orb_level: u32
+    pub orb_angle: f32
+    pub bolt_level: u32
+    pub bolt_cd: f32
+    pub nova_level: u32
+    pub nova_cd: f32
+    pub lightning_level: u32
+    pub lightning_cd: f32
+
+    // Entities & FX
+    pub enemies: Vec<Enemy>
+    pub projectiles: Vec<Projectile>
+    pub pickups: Vec<Pickup>
+    pub lightnings: Vec<LightningFx>
+    pub novas: Vec<NovaFx>
+    pub spawn_cd: f32
+    pub ember_cd: f32
+
+    // Level-up card choices (always 3)
+    pub choices: Vec<UpgradeKind>
+    pub selected_choice: u64
+}
+
+priv fn build_shrine_world() -> (senjin.hd2d.GroundMap, Vec<WorldProp>) {
+    let map = senjin.hd2d.GroundMap.new(WORLD_SIZE, WORLD_SIZE, 0)
+    let rng = senjin.rand.Rng.new(7741)
+
+    // Scatter wildflower meadows and forest border
+    let z: u32 = 0
+    while z < WORLD_SIZE {
+        let x: u32 = 0
+        while x < WORLD_SIZE {
+            let border = x <= 1 || z <= 1 || x >= WORLD_SIZE - 2 || z >= WORLD_SIZE - 2
+            if border {
+                map.set(x, z, 6)
+            } else if rng.chance(0.24) {
+                map.set(x, z, 3)
+            }
+            x += 1
+        }
+        z += 1
+    }
+
+    // Cobblestone crossroads (N-S and E-W)
+    let c = WORLD_SIZE / 2
+    let i: u32 = 2
+    while i < WORLD_SIZE - 2 {
+        map.set(c - 1, i, 1)
+        map.set(c, i, 1)
+        map.set(i, c - 1, 1)
+        map.set(i, c, 1)
+        i += 1
+    }
+
+    // Ancient Shrine Plaza in the center
+    let pz = c - 4
+    while pz <= c + 3 {
+        let px = c - 4
+        while px <= c + 3 {
+            map.set(px, pz, 2)
+            px += 1
+        }
+        pz += 1
+    }
+
+    // Four moonlit reflection pools in plaza corners
+    map.set(c - 3, c - 3, 5)
+    map.set(c + 2, c - 3, 5)
+    map.set(c - 3, c + 2, 5)
+    map.set(c + 2, c + 2, 5)
+
+    // Mossy ruin pads in outer quadrants
+    let rcoords: Vec<(u32, u32)> = [(6, 6), (7, 6), (6, 7), (20, 6), (21, 6), (6, 20), (20, 20), (21, 21)]
+    for rc in rcoords {
+        map.set(rc.0, rc.1, 4)
+    }
+
+    let props: Vec<WorldProp> = []
+
+    // 8 glowing Stone Lanterns around the shrine and crossroads
+    let lanterns: Vec<(f32, f32)> = [
+        (10.5, 10.5),
+        (17.5, 10.5),
+        (10.5, 17.5),
+        (17.5, 17.5),
+        (12.2, 6.5),
+        (15.8, 21.5),
+        (6.5, 15.8),
+        (21.5, 12.2),
+    ]
+    let li: u32 = 0
+    for lp in lanterns {
+        props.push(WorldProp {
+            x: lp.0
+            z: lp.1
+            sprite_id: demo.sprites.SP_LANTERN
+            world_w: 0.78
+            world_h: 1.12
+            solid_radius: 0.34
+            is_lantern: true
+            phase: li.to_f32() * 1.1
+        })
+        li += 1
+    }
+
+    // Ancient mossy shrine pillars
+    let pillars: Vec<(f32, f32)> = [
+        (9.5, 12.0),
+        (18.5, 12.0),
+        (9.5, 16.0),
+        (18.5, 16.0),
+        (6.5, 6.5),
+        (21.0, 6.5),
+        (6.5, 21.0),
+        (21.0, 21.0),
+    ]
+    for pp in pillars {
+        props.push(WorldProp {
+            x: pp.0
+            z: pp.1
+            sprite_id: demo.sprites.SP_PILLAR
+            world_w: 0.92
+            world_h: 1.55
+            solid_radius: 0.42
+            is_lantern: false
+            phase: 0.0
+        })
+    }
+
+    // Ring of highland pine trees around the perimeter + scattered groves
+    let t: u32 = 2
+    while t < WORLD_SIZE - 2 {
+        let tf = t.to_f32() + 0.5
+        if t % 3 == 0 {
+            props.push(WorldProp {
+                x: tf
+                z: 2.3
+                sprite_id: demo.sprites.SP_TREE
+                world_w: 1.5
+                world_h: 2.05
+                solid_radius: 0.48
+                is_lantern: false
+                phase: 0.0
+            })
+            props.push(WorldProp {
+                x: tf
+                z: 25.6
+                sprite_id: demo.sprites.SP_TREE
+                world_w: 1.5
+                world_h: 2.05
+                solid_radius: 0.48
+                is_lantern: false
+                phase: 0.0
+            })
+            props.push(WorldProp {
+                x: 2.3
+                z: tf
+                sprite_id: demo.sprites.SP_TREE
+                world_w: 1.5
+                world_h: 2.05
+                solid_radius: 0.48
+                is_lantern: false
+                phase: 0.0
+            })
+            props.push(WorldProp {
+                x: 25.6
+                z: tf
+                sprite_id: demo.sprites.SP_TREE
+                world_w: 1.5
+                world_h: 2.05
+                solid_radius: 0.48
+                is_lantern: false
+                phase: 0.0
+            })
+        }
+        t += 1
+    }
+
+    // Inner decorative pine trees
+    let groves: Vec<(f32, f32)> = [(4.8, 9.2), (8.2, 4.8), (22.6, 8.8), (19.6, 4.8), (5.2, 18.6), (22.8, 19.2)]
+    for gp in groves {
+        props.push(WorldProp {
+            x: gp.0
+            z: gp.1
+            sprite_id: demo.sprites.SP_TREE
+            world_w: 1.45
+            world_h: 1.95
+            solid_radius: 0.45
+            is_lantern: false
+            phase: 0.0
+        })
+    }
+
+    (map, props)
+}
+
+pub fn GameState.new() -> GameState {
+    let world = build_shrine_world()
+    let center = (WORLD_SIZE / 2).to_f32()
+    let g = GameState {
+        ground: world.0
+        props: world.1
+        sprites: demo.sprites.build_atlas()
+        camera: senjin.hd2d.DioramaCamera.new(center, center)
+        particles: senjin.particles.ParticleSystem.new(384)
+        rng: senjin.rand.Rng.new(20261227)
+        view_mode: ViewMode.Hd2dDiorama
+        dof_enabled: true
+        phase: Phase.Playing
+        hero_pos: senjin.math.Vec2.new(center, center)
+        hero_facing_left: false
+        hero_walk_t: 0.0
+        hero_hp: 100.0
+        hero_max_hp: 100.0
+        hero_invuln_t: 0.0
+        hero_flash_t: 0.0
+        hero_speed: 4.1
+        pickup_radius: 2.4
+        xp: 0
+        xp_next: 5
+        level: 1
+        kills: 0
+        wave: 1
+        elapsed: 0.0
+        orb_level: 1
+        orb_angle: 0.0
+        bolt_level: 1
+        bolt_cd: 0.35
+        nova_level: 1
+        nova_cd: 2.4
+        lightning_level: 1
+        lightning_cd: 2.8
+        enemies: []
+        projectiles: []
+        pickups: []
+        lightnings: []
+        novas: []
+        spawn_cd: 0.2
+        ember_cd: 0.05
+        choices: []
+        selected_choice: 0
+    }
+    // Seed an initial outer ring of monsters so the action starts immediately!
+    spawn_initial_skirmish(mut g)
+    g
+}
+
+priv fn spawn_enemy_at(mut g: GameState, kind: EnemyKind, pos: senjin.math.Vec2) {
+    let wave_scale = 1.0 + (g.wave.to_f32() - 1.0) * 0.2
+    let e = match kind {
+        EnemyKind.Slime => Enemy {
+            kind
+            pos
+            knock_vel: senjin.math.Vec2.zero()
+            hp: 18.0 * wave_scale
+            max_hp: 18.0 * wave_scale
+            speed: 1.85
+            radius: 0.36
+            damage: 8.0
+            xp_value: 1
+            flash_t: 0.0
+            orb_hit_cd: 0.0
+            anim_phase: g.rng.range_f32(0.0, std.f32.TAU)
+            facing_left: false
+        },
+        EnemyKind.Skeleton => Enemy {
+            kind
+            pos
+            knock_vel: senjin.math.Vec2.zero()
+            hp: 34.0 * wave_scale
+            max_hp: 34.0 * wave_scale
+            speed: 2.15
+            radius: 0.38
+            damage: 13.0
+            xp_value: 2
+            flash_t: 0.0
+            orb_hit_cd: 0.0
+            anim_phase: g.rng.range_f32(0.0, std.f32.TAU)
+            facing_left: false
+        },
+        EnemyKind.Wisp => Enemy {
+            kind
+            pos
+            knock_vel: senjin.math.Vec2.zero()
+            hp: 24.0 * wave_scale
+            max_hp: 24.0 * wave_scale
+            speed: 2.55
+            radius: 0.34
+            damage: 11.0
+            xp_value: 3
+            flash_t: 0.0
+            orb_hit_cd: 0.0
+            anim_phase: g.rng.range_f32(0.0, std.f32.TAU)
+            facing_left: false
+        },
+        EnemyKind.Knight => Enemy {
+            kind
+            pos
+            knock_vel: senjin.math.Vec2.zero()
+            hp: 115.0 * wave_scale
+            max_hp: 115.0 * wave_scale
+            speed: 1.45
+            radius: 0.52
+            damage: 22.0
+            xp_value: 8
+            flash_t: 0.0
+            orb_hit_cd: 0.0
+            anim_phase: g.rng.range_f32(0.0, std.f32.TAU)
+            facing_left: false
+        },
+    }
+    g.enemies.push(e)
+}
+
+priv fn spawn_initial_skirmish(mut g: GameState) {
+    let i: u32 = 0
+    while i < 8 {
+        let a = i.to_f32() * (std.f32.TAU / 8.0) + 0.25
+        let sc = a.sin_cos()
+        let dist = if i % 2 == 0 { 5.2 } else { 6.6 }
+        let pos = senjin.math.Vec2.new(g.hero_pos.x + sc.1 * dist, g.hero_pos.y + sc.0 * dist)
+        let kind = if i == 0 || i == 4 {
+            EnemyKind.Skeleton
+        } else if i == 2 {
+            EnemyKind.Wisp
+        } else {
+            EnemyKind.Slime
+        }
+        spawn_enemy_at(mut g, kind, pos)
+        i += 1
+    }
+}
+
+pub fn GameState.reset(mut g: GameState) {
+    let center = (WORLD_SIZE / 2).to_f32()
+    g.phase = Phase.Playing
+    g.hero_pos = senjin.math.Vec2.new(center, center)
+    g.hero_facing_left = false
+    g.hero_walk_t = 0.0
+    g.hero_hp = 100.0
+    g.hero_max_hp = 100.0
+    g.hero_invuln_t = 0.0
+    g.hero_flash_t = 0.0
+    g.hero_speed = 4.1
+    g.pickup_radius = 2.4
+    g.xp = 0
+    g.xp_next = 5
+    g.level = 1
+    g.kills = 0
+    g.wave = 1
+    g.elapsed = 0.0
+    g.orb_level = 1
+    g.orb_angle = 0.0
+    g.bolt_level = 1
+    g.bolt_cd = 0.35
+    g.nova_level = 1
+    g.nova_cd = 2.4
+    g.lightning_level = 1
+    g.lightning_cd = 2.8
+    g.enemies.clear()
+    g.projectiles.clear()
+    g.pickups.clear()
+    g.lightnings.clear()
+    g.novas.clear()
+    g.particles.clear()
+    g.choices.clear()
+    g.selected_choice = 0
+    g.camera = senjin.hd2d.DioramaCamera.new(center, center)
+    g.rng = senjin.rand.Rng.new(20261227)
+    g.spawn_cd = 0.2
+    spawn_initial_skirmish(mut g)
+}
+
+priv fn roll_upgrade_choices(mut g: GameState) {
+    let pool: Vec<UpgradeKind> = [
+        UpgradeKind.SpiritOrbs,
+        UpgradeKind.SunfireBolts,
+        UpgradeKind.RadiantNova,
+        UpgradeKind.SkyLightning,
+        UpgradeKind.SwiftBoots,
+        UpgradeKind.MagnetAura,
+        UpgradeKind.VitalityHeal,
+    ]
+    g.choices.clear()
+    let picked: u32 = 0
+    while picked < 3 && !pool.is_empty() {
+        let idx = g.rng.range_i32(0, pool.len().to_i32()).to_u64()
+        g.choices.push(pool[idx])
+        let last = pool.len() - 1
+        if idx != last {
+            pool[idx] = pool[last]
+        }
+        pool.truncate(last)
+        picked += 1
+    }
+    g.selected_choice = 0
+}
+
+pub fn GameState.apply_upgrade(mut g: GameState, up: UpgradeKind) {
+    match up {
+        UpgradeKind.SpiritOrbs => g.orb_level += 1,
+        UpgradeKind.SunfireBolts => g.bolt_level += 1,
+        UpgradeKind.RadiantNova => g.nova_level += 1,
+        UpgradeKind.SkyLightning => g.lightning_level += 1,
+        UpgradeKind.SwiftBoots => g.hero_speed += 0.55,
+        UpgradeKind.MagnetAura => g.pickup_radius += 1.25,
+        UpgradeKind.VitalityHeal => {
+            g.hero_max_hp += 20.0
+            g.hero_hp = senjin.math.clamp_f32(g.hero_hp + 45.0, 0.0, g.hero_max_hp)
+        },
+    }
+    g.phase = Phase.Playing
+    g.particles.spawn_ring(
+        senjin.math.Vec3.new(g.hero_pos.x, 0.3, g.hero_pos.y),
+        18,
+        4.2,
+        senjin.color.GOLD,
+        senjin.color.CYAN,
+    )
+}
+
+priv fn damage_enemy(
+    mut g: GameState,
+    idx: u64,
+    amount: f32,
+    knock_dir: senjin.math.Vec2,
+    knock_force: f32,
+    text_color: senjin.color.Color,
+) {
+    if idx >= g.enemies.len() { return }
+    let e = g.enemies[idx]
+    e.hp -= amount
+    e.flash_t = 0.14
+    e.knock_vel = e.knock_vel.add(knock_dir.scale(knock_force))
+    g.enemies[idx] = e
+
+    let dmg_i = amount.round().to_u64()
+    g.particles.spawn_text(
+        senjin.math.Vec3.new(e.pos.x, 1.05, e.pos.y),
+        "$dmg_i",
+        text_color,
+        1,
+    )
+    g.particles.spawn_burst(
+        mut g.rng,
+        senjin.math.Vec3.new(e.pos.x, 0.45, e.pos.y),
+        4,
+        1.2,
+        3.2,
+        text_color,
+        senjin.color.rgb(180, 72, 42),
+        0.09,
+        true,
+    )
+}
+
+priv fn drop_loot_for(mut g: GameState, e: Enemy) {
+    let sp = if e.xp_value >= 6 {
+        demo.sprites.SP_XP_GOLD
+    } else if e.xp_value >= 2 {
+        demo.sprites.SP_XP_GREEN
+    } else {
+        demo.sprites.SP_XP_BLUE
+    }
+    g.pickups.push(Pickup {
+        pos: e.pos
+        xp: e.xp_value
+        heal: 0.0
+        sprite_id: sp
+        phase: g.rng.range_f32(0.0, std.f32.TAU)
+        magnetized: false
+    })
+    if g.rng.chance(0.06) {
+        g.pickups.push(Pickup {
+            pos: e.pos.add(senjin.math.Vec2.new(0.25, -0.2))
+            xp: 0
+            heal: 18.0
+            sprite_id: demo.sprites.SP_HEART
+            phase: 0.0
+            magnetized: false
+        })
+    }
+}
+
+priv fn orb_count(orb_level: u32) -> u32 {
+    let c = orb_level + 1
+    if c > 6 { 6 } else { c }
+}
+
+priv fn orb_position(g: GameState, idx: u32, total: u32) -> senjin.math.Vec2 {
+    let radius = 1.65 + (g.orb_level.to_f32() - 1.0) * 0.12
+    let a = g.orb_angle + idx.to_f32() * (std.f32.TAU / total.to_f32())
+    let sc = a.sin_cos()
+    senjin.math.Vec2.new(g.hero_pos.x + sc.1 * radius, g.hero_pos.y + sc.0 * radius)
+}
+
+priv fn fire_sunfire_bolts(mut g: GameState) {
+    if g.enemies.is_empty() { return }
+    // Find nearest enemy
+    let best_idx: u64 = 0
+    let best_d2: f32 = 999999.0
+    for i in 0..g.enemies.len() {
+        let d2 = g.hero_pos.dist_sq(g.enemies[i].pos)
+        if d2 < best_d2 {
+            best_d2 = d2
+            best_idx = i
+        }
+    }
+    let dir = g.enemies[best_idx].pos.sub(g.hero_pos).normalized()
+    let base_angle = std.f32.atan2(dir.y, dir.x)
+    let count = g.bolt_level
+    let bolts = if count > 5 { 5u32 } else { count }
+    let spread: f32 = 0.16
+    let speed: f32 = 9.5
+    let dmg = 16.0 + (g.bolt_level.to_f32() - 1.0) * 5.0
+    let pierce: u32 = if g.bolt_level >= 3 { 2 } else { 1 }
+
+    let bi: u32 = 0
+    while bi < bolts {
+        let offset = (bi.to_f32() - (bolts.to_f32() - 1.0) * 0.5) * spread
+        let d = senjin.math.Vec2.from_angle(base_angle + offset)
+        g.projectiles.push(Projectile {
+            pos: g.hero_pos.add(d.scale(0.45))
+            vel: d.scale(speed)
+            damage: dmg
+            life: 1.6
+            pierce
+            trail_cd: 0.0
+        })
+        bi += 1
+    }
+}
+
+priv fn trigger_radiant_nova(mut g: GameState) {
+    let max_r = 2.8 + (g.nova_level.to_f32() - 1.0) * 0.55
+    let dmg = 20.0 + (g.nova_level.to_f32() - 1.0) * 8.0
+    g.novas.push(NovaFx {
+        x: g.hero_pos.x
+        z: g.hero_pos.y
+        radius: 0.4
+        max_radius: max_r
+        timer: 0.38
+    })
+    g.particles.spawn_ring(
+        senjin.math.Vec3.new(g.hero_pos.x, 0.22, g.hero_pos.y),
+        20,
+        max_r * 2.2,
+        senjin.color.rgb(255, 224, 118),
+        senjin.color.rgb(255, 116, 52),
+    )
+    g.camera.trigger_shake(0.16, 0.12)
+
+    for i in 0..g.enemies.len() {
+        let e = g.enemies[i]
+        let diff = e.pos.sub(g.hero_pos)
+        if diff.len() <= max_r + e.radius {
+            damage_enemy(mut g, i, dmg, diff.normalized(), 5.5, senjin.color.GOLD)
+        }
+    }
+}
+
+priv fn trigger_sky_lightning(mut g: GameState) {
+    if g.enemies.is_empty() { return }
+    let strikes = g.lightning_level
+    let count = if strikes > 4 { 4u32 } else { strikes }
+    let dmg = 38.0 + (g.lightning_level.to_f32() - 1.0) * 14.0
+
+    let s: u32 = 0
+    while s < count && !g.enemies.is_empty() {
+        // Pick a nearby enemy within visible diorama range
+        let pick_idx: u64 = g.rng.range_i32(0, g.enemies.len().to_i32()).to_u64()
+        let attempt: u32 = 0
+        while attempt < 6 {
+            let cand = g.rng.range_i32(0, g.enemies.len().to_i32()).to_u64()
+            if g.hero_pos.dist(g.enemies[cand].pos) < 8.5 {
+                pick_idx = cand
+                break
+            }
+            attempt += 1
+        }
+        let target_pos = g.enemies[pick_idx].pos
+        g.lightnings.push(LightningFx { x: target_pos.x, z: target_pos.y, timer: 0.24, max_timer: 0.24 })
+        g.particles.spawn_burst(
+            mut g.rng,
+            senjin.math.Vec3.new(target_pos.x, 0.35, target_pos.y),
+            12,
+            1.8,
+            4.8,
+            senjin.color.rgb(218, 248, 255),
+            senjin.color.rgb(92, 178, 255),
+            0.12,
+            true,
+        )
+        // Small AoE around bolt impact
+        for i in 0..g.enemies.len() {
+            let diff = g.enemies[i].pos.sub(target_pos)
+            if diff.len() <= 1.25 {
+                damage_enemy(mut g, i, dmg, diff.normalized(), 3.2, senjin.color.CYAN)
+            }
+        }
+        s += 1
+    }
+    g.camera.trigger_shake(0.2, 0.16)
+}
+
+priv fn resolve_arena_bounds(pos: senjin.math.Vec2, props: [WorldProp], radius: f32) -> senjin.math.Vec2 {
+    let min_b: f32 = 2.6 + radius
+    let max_b: f32 = WORLD_SIZE.to_f32() - 2.6 - radius
+    let out = senjin.math.Vec2.new(
+        senjin.math.clamp_f32(pos.x, min_b, max_b),
+        senjin.math.clamp_f32(pos.y, min_b, max_b),
+    )
+    for pr in props {
+        let p = senjin.math.Vec2.new(pr.x, pr.z)
+        let diff = out.sub(p)
+        let min_d = radius + pr.solid_radius
+        let d2 = diff.len_sq()
+        if d2 < min_d * min_d && d2 > 0.00001 {
+            let d = d2.sqrt()
+            let push = min_d - d
+            out = out.add(diff.scale(push / d))
+        }
+    }
+    out
+}
+
+priv fn update_wave_director(mut g: GameState, dt: f32) {
+    g.wave = 1 + (g.elapsed / 20.0).to_u32()
+    g.spawn_cd -= dt
+    if g.spawn_cd > 0.0 || g.enemies.len() >= 68 { return }
+
+    let interval = senjin.math.clamp_f32(1.05 - g.wave.to_f32() * 0.11, 0.24, 1.05)
+    g.spawn_cd = interval
+
+    let batch = 1 + (g.wave / 2)
+    let count = if batch > 4 { 4u32 } else { batch }
+    let bi: u32 = 0
+    while bi < count && g.enemies.len() < 68 {
+        let ang = g.rng.range_f32(0.0, std.f32.TAU)
+        let sc = ang.sin_cos()
+        let dist = g.rng.range_f32(7.5, 10.5)
+        let raw_p = senjin.math.Vec2.new(g.hero_pos.x + sc.1 * dist, g.hero_pos.y + sc.0 * dist)
+        let pos = senjin.math.Vec2.new(
+            senjin.math.clamp_f32(raw_p.x, 3.2, WORLD_SIZE.to_f32() - 3.2),
+            senjin.math.clamp_f32(raw_p.y, 3.2, WORLD_SIZE.to_f32() - 3.2),
+        )
+        let r = g.rng.next_f32()
+        let kind = if g.wave >= 3 && r < 0.12 {
+            EnemyKind.Knight
+        } else if g.wave >= 2 && r < 0.36 {
+            EnemyKind.Wisp
+        } else if r < 0.62 {
+            EnemyKind.Skeleton
+        } else {
+            EnemyKind.Slime
+        }
+        spawn_enemy_at(mut g, kind, pos)
+        bi += 1
+    }
+}
+
+pub fn GameState.update(mut g: GameState, input: senjin.input.InputState, dt: f32) {
+    // Global view & FX toggles
+    if input.just_pressed(senjin.input.Key.Tab) {
+        g.view_mode = match g.view_mode {
+            ViewMode.Hd2dDiorama => ViewMode.TopDown2D,
+            ViewMode.TopDown2D => ViewMode.Hd2dDiorama,
+        }
+    }
+    if input.just_pressed(senjin.input.Key.KeyF) {
+        g.dof_enabled = !g.dof_enabled
+    }
+
+    match g.phase {
+        Phase.LevelUp => {
+            if input.just_pressed(senjin.input.Key.Left) || input.just_pressed(senjin.input.Key.A) {
+                if g.selected_choice > 0 { g.selected_choice -= 1 }
+            }
+            if input.just_pressed(senjin.input.Key.Right) || input.just_pressed(senjin.input.Key.D) {
+                if g.selected_choice + 1 < g.choices.len() { g.selected_choice += 1 }
+            }
+            if input.just_pressed(senjin.input.Key.Key1) && g.choices.len() >= 1 {
+                g.apply_upgrade(g.choices[0])
+                return
+            }
+            if input.just_pressed(senjin.input.Key.Key2) && g.choices.len() >= 2 {
+                g.apply_upgrade(g.choices[1])
+                return
+            }
+            if input.just_pressed(senjin.input.Key.Key3) && g.choices.len() >= 3 {
+                g.apply_upgrade(g.choices[2])
+                return
+            }
+            if (input.just_pressed(senjin.input.Key.Space) || input.just_pressed(senjin.input.Key.Enter))
+                && g.selected_choice < g.choices.len()
+            {
+                g.apply_upgrade(g.choices[g.selected_choice])
+            }
+            return
+        },
+        Phase.GameOver => {
+            if input.just_pressed(senjin.input.Key.KeyR) || input.just_pressed(senjin.input.Key.Space) {
+                g.reset()
+            }
+            return
+        },
+        Phase.Playing => {},
+    }
+
+    if input.just_pressed(senjin.input.Key.KeyR) {
+        g.reset()
+        return
+    }
+
+    g.elapsed += dt
+    if g.hero_invuln_t > 0.0 { g.hero_invuln_t -= dt }
+    if g.hero_flash_t > 0.0 { g.hero_flash_t -= dt }
+
+    // 1. Hero movement (+Z = Up/North away from camera, +X = Right/East)
+    let mv = senjin.math.Vec2.zero()
+    if input.is_down(senjin.input.Key.W) || input.is_down(senjin.input.Key.Up) { mv.y += 1.0 }
+    if input.is_down(senjin.input.Key.S) || input.is_down(senjin.input.Key.Down) { mv.y -= 1.0 }
+    if input.is_down(senjin.input.Key.D) || input.is_down(senjin.input.Key.Right) { mv.x += 1.0 }
+    if input.is_down(senjin.input.Key.A) || input.is_down(senjin.input.Key.Left) { mv.x -= 1.0 }
+
+    if mv.len_sq() > 0.001 {
+        let dir = mv.normalized()
+        let sprint: f32 = if input.is_down(senjin.input.Key.Shift) { 1.28 } else { 1.0 }
+        g.hero_pos = resolve_arena_bounds(g.hero_pos.add(dir.scale(g.hero_speed * sprint * dt)), g.props, 0.34)
+        g.hero_walk_t += dt * 11.0
+        if dir.x < -0.1 {
+            g.hero_facing_left = true
+        } else if dir.x > 0.1 {
+            g.hero_facing_left = false
+        }
+    }
+
+    // 2. Smooth Octopath diorama camera follow + micro shake
+    g.camera.update_follow(mut g.rng, g.hero_pos.x, g.hero_pos.y, dt)
+
+    // 3. Ambient floating twilight dust motes / embers
+    g.ember_cd -= dt
+    if g.ember_cd <= 0.0 {
+        g.ember_cd = 0.08
+        let ex = g.hero_pos.x + g.rng.range_f32(-7.0, 7.0)
+        let ez = g.hero_pos.y + g.rng.range_f32(-5.0, 7.0)
+        g.particles.spawn(senjin.particles.Particle {
+            pos: senjin.math.Vec3.new(ex, g.rng.range_f32(0.3, 2.2), ez)
+            vel: senjin.math.Vec3.new(g.rng.range_f32(-0.25, 0.25), g.rng.range_f32(0.25, 0.65), g.rng.range_f32(-0.2, 0.2))
+            gravity: -0.05
+            drag: 0.99
+            age: 0.0
+            max_age: g.rng.range_f32(1.1, 2.0)
+            size: 0.06
+            start_color: senjin.color.rgba(255, 212, 118, 210)
+            end_color: senjin.color.rgba(255, 132, 64, 0)
+            additive: true
+        })
+    }
+
+    // 4. Auto-weapons
+    let orb_spd = 2.6 + (g.orb_level.to_f32() - 1.0) * 0.35
+    g.orb_angle = senjin.math.wrap_angle(g.orb_angle + orb_spd * dt)
+    let n_orbs = orb_count(g.orb_level)
+    let orb_dmg = 12.0 + (g.orb_level.to_f32() - 1.0) * 4.5
+
+    g.bolt_cd -= dt
+    if g.bolt_cd <= 0.0 {
+        fire_sunfire_bolts(mut g)
+        g.bolt_cd = senjin.math.clamp_f32(0.88 - (g.bolt_level.to_f32() - 1.0) * 0.1, 0.34, 0.88)
+    }
+
+    g.nova_cd -= dt
+    if g.nova_cd <= 0.0 {
+        trigger_radiant_nova(mut g)
+        g.nova_cd = senjin.math.clamp_f32(3.6 - (g.nova_level.to_f32() - 1.0) * 0.35, 1.7, 3.6)
+    }
+
+    if g.lightning_level > 0 {
+        g.lightning_cd -= dt
+        if g.lightning_cd <= 0.0 {
+            trigger_sky_lightning(mut g)
+            g.lightning_cd = senjin.math.clamp_f32(3.0 - (g.lightning_level.to_f32() - 1.0) * 0.3, 1.35, 3.0)
+        }
+    }
+
+    // 5. Update Sunfire projectiles & check enemy hits
+    let pi: u64 = 0
+    while pi < g.projectiles.len() {
+        let pr = g.projectiles[pi]
+        pr.life -= dt
+        pr.pos = pr.pos.add(pr.vel.scale(dt))
+        pr.trail_cd -= dt
+        if pr.trail_cd <= 0.0 {
+            pr.trail_cd = 0.03
+            g.particles.spawn(senjin.particles.Particle {
+                pos: senjin.math.Vec3.new(pr.pos.x, 0.48, pr.pos.y)
+                vel: senjin.math.Vec3.new(0.0, 0.3, 0.0)
+                gravity: 0.4
+                drag: 0.92
+                age: 0.0
+                max_age: 0.18
+                size: 0.08
+                start_color: senjin.color.rgb(255, 204, 82)
+                end_color: senjin.color.rgba(220, 62, 24, 0)
+                additive: true
+            })
+        }
+
+        let dead = pr.life <= 0.0
+        if !dead {
+            for ei in 0..g.enemies.len() {
+                if senjin.math.circles_overlap(pr.pos, 0.3, g.enemies[ei].pos, g.enemies[ei].radius) {
+                    damage_enemy(mut g, ei, pr.damage, pr.vel.normalized(), 2.8, senjin.color.rgb(255, 198, 92))
+                    if pr.pierce <= 1 {
+                        dead = true
+                        break
+                    } else {
+                        pr.pierce -= 1
+                    }
+                }
+            }
+        }
+
+        if dead {
+            let last = g.projectiles.len() - 1
+            if pi != last { g.projectiles[pi] = g.projectiles[last] }
+            g.projectiles.truncate(last)
+        } else {
+            g.projectiles[pi] = pr
+            pi += 1
+        }
+    }
+
+    // 6. Update enemies: swarm steering, separation, orbital blade hits, hero contact damage
+    let ei: u64 = 0
+    while ei < g.enemies.len() {
+        let e = g.enemies[ei]
+        if e.flash_t > 0.0 { e.flash_t -= dt }
+        if e.orb_hit_cd > 0.0 { e.orb_hit_cd -= dt }
+        e.anim_phase += dt * 7.5
+
+        let to_hero = g.hero_pos.sub(e.pos)
+        let dir = to_hero.normalized()
+        // Wisps weave slightly as they glide
+        let steer = if e.kind is EnemyKind.Wisp {
+            dir.add(dir.perp().scale(e.anim_phase.sin() * 0.45)).normalized()
+        } else {
+            dir
+        }
+        e.facing_left = steer.x < -0.05
+
+        // Soft separation from neighboring enemies
+        let sep = senjin.math.Vec2.zero()
+        for oi in 0..g.enemies.len() {
+            if oi == ei { continue }
+            let diff = e.pos.sub(g.enemies[oi].pos)
+            let min_d = e.radius + g.enemies[oi].radius
+            let d2 = diff.len_sq()
+            if d2 < min_d * min_d && d2 > 0.0001 {
+                let d = d2.sqrt()
+                sep = sep.add(diff.scale((min_d - d) / d))
+            }
+        }
+
+        let step = steer.scale(e.speed).add(sep.scale(2.8)).add(e.knock_vel)
+        e.pos = resolve_arena_bounds(e.pos.add(step.scale(dt)), g.props, e.radius)
+        e.knock_vel = e.knock_vel.scale(0.84)
+        g.enemies[ei] = e
+
+        // Check Spirit Orb hits
+        if e.orb_hit_cd <= 0.0 {
+            let oi: u32 = 0
+            while oi < n_orbs {
+                let op = orb_position(g, oi, n_orbs)
+                if senjin.math.circles_overlap(op, 0.34, e.pos, e.radius) {
+                    let kdir = e.pos.sub(g.hero_pos).normalized()
+                    damage_enemy(mut g, ei, orb_dmg, kdir, 3.6, senjin.color.CYAN)
+                    g.enemies[ei].orb_hit_cd = 0.28
+                    break
+                }
+                oi += 1
+            }
+        }
+
+        // Check death
+        if g.enemies[ei].hp <= 0.0 {
+            let dead_e = g.enemies[ei]
+            g.kills += 1
+            drop_loot_for(mut g, dead_e)
+            g.particles.spawn_burst(
+                mut g.rng,
+                senjin.math.Vec3.new(dead_e.pos.x, 0.4, dead_e.pos.y),
+                10,
+                1.5,
+                4.0,
+                senjin.color.rgb(255, 220, 120),
+                senjin.color.rgb(180, 56, 86),
+                0.11,
+                true,
+            )
+            let last = g.enemies.len() - 1
+            if ei != last { g.enemies[ei] = g.enemies[last] }
+            g.enemies.truncate(last)
+            continue
+        }
+
+        // Hero contact damage
+        if g.hero_invuln_t <= 0.0 && senjin.math.circles_overlap(g.hero_pos, 0.34, g.enemies[ei].pos, g.enemies[ei].radius) {
+            g.hero_hp -= g.enemies[ei].damage
+            g.hero_invuln_t = 0.55
+            g.hero_flash_t = 0.22
+            g.camera.trigger_shake(0.24, 0.22)
+            let dmg_i = g.enemies[ei].damage.round().to_u64()
+            g.particles.spawn_text(
+                senjin.math.Vec3.new(g.hero_pos.x, 1.35, g.hero_pos.y),
+                "-$dmg_i",
+                senjin.color.RED,
+                1,
+            )
+            if g.hero_hp <= 0.0 {
+                g.hero_hp = 0.0
+                g.phase = Phase.GameOver
+                return
+            }
+        }
+
+        ei += 1
+    }
+
+    // 7. Update XP gems & hearts with smooth magnetic vacuum
+    let ki: u64 = 0
+    while ki < g.pickups.len() {
+        let pk = g.pickups[ki]
+        pk.phase += dt * 4.2
+        let to_hero = g.hero_pos.sub(pk.pos)
+        let d = to_hero.len()
+        if d < g.pickup_radius {
+            pk.magnetized = true
+        }
+        if pk.magnetized && d > 0.001 {
+            pk.pos = pk.pos.add(to_hero.scale((9.5 * dt) / d))
+        }
+        if d < 0.42 {
+            if pk.heal > 0.0 {
+                g.hero_hp = senjin.math.clamp_f32(g.hero_hp + pk.heal, 0.0, g.hero_max_hp)
+                g.particles.spawn_text(senjin.math.Vec3.new(g.hero_pos.x, 1.3, g.hero_pos.y), "+HP", senjin.color.GREEN, 1)
+            }
+            if pk.xp > 0 {
+                g.xp += pk.xp
+            }
+            let last = g.pickups.len() - 1
+            if ki != last { g.pickups[ki] = g.pickups[last] }
+            g.pickups.truncate(last)
+        } else {
+            g.pickups[ki] = pk
+            ki += 1
+        }
+    }
+
+    // Check level-up threshold
+    if g.xp >= g.xp_next {
+        g.xp -= g.xp_next
+        g.level += 1
+        g.xp_next = 5 + g.level * 4
+        g.particles.spawn_text(senjin.math.Vec3.new(g.hero_pos.x, 1.5, g.hero_pos.y), "LEVEL UP!", senjin.color.GOLD, 1)
+        g.camera.trigger_shake(0.25, 0.16)
+        roll_upgrade_choices(mut g)
+        g.phase = Phase.LevelUp
+    }
+
+    // 8. Update active beam/nova FX, wave director, and particles
+    let li: u64 = 0
+    while li < g.lightnings.len() {
+        g.lightnings[li].timer -= dt
+        if g.lightnings[li].timer <= 0.0 {
+            let last = g.lightnings.len() - 1
+            if li != last { g.lightnings[li] = g.lightnings[last] }
+            g.lightnings.truncate(last)
+        } else {
+            li += 1
+        }
+    }
+
+    let ni: u64 = 0
+    while ni < g.novas.len() {
+        g.novas[ni].timer -= dt
+        let progress = 1.0 - senjin.math.clamp_f32(g.novas[ni].timer / 0.38, 0.0, 1.0)
+        g.novas[ni].radius = std.f32.lerp(0.4, g.novas[ni].max_radius, progress)
+        if g.novas[ni].timer <= 0.0 {
+            let last = g.novas.len() - 1
+            if ni != last { g.novas[ni] = g.novas[last] }
+            g.novas.truncate(last)
+        } else {
+            ni += 1
+        }
+    }
+
+    update_wave_director(mut g, dt)
+    g.particles.update(dt)
+}
+
+priv fn enemy_sprite_and_size(kind: EnemyKind) -> (u32, f32, f32) {
+    match kind {
+        EnemyKind.Slime => (demo.sprites.SP_SLIME, 0.72, 0.62),
+        EnemyKind.Skeleton => (demo.sprites.SP_SKELETON, 0.92, 1.05),
+        EnemyKind.Wisp => (demo.sprites.SP_WISP, 0.78, 0.9),
+        EnemyKind.Knight => (demo.sprites.SP_KNIGHT, 1.25, 1.48),
+    }
+}
+
+priv fn build_light_env(g: GameState) -> senjin.lighting.LightEnv {
+    let env = senjin.lighting.LightEnv.twilight()
+    // Warm traveler's lantern aura carried by the hero
+    let hero_flicker = 1.12 + (g.elapsed * 7.0).sin() * 0.06
+    env.add_light(senjin.lighting.PointLight {
+        pos: senjin.math.Vec3.new(g.hero_pos.x, 1.0, g.hero_pos.y)
+        color: senjin.color.rgb(255, 206, 128)
+        radius: 5.8
+        intensity: hero_flicker
+    })
+
+    // Flickering stone shrine lanterns in the world
+    for pr in g.props {
+        if pr.is_lantern {
+            let fl = 1.05 + (g.elapsed * 5.8 + pr.phase).sin() * 0.14
+            env.add_light(senjin.lighting.PointLight {
+                pos: senjin.math.Vec3.new(pr.x, 0.95, pr.z)
+                color: senjin.color.rgb(255, 168, 72)
+                radius: 4.8
+                intensity: fl
+            })
+        }
+    }
+
+    // Bright dynamic light flashes for Sky Lightning strikes
+    for lt in g.lightnings {
+        env.add_light(senjin.lighting.PointLight {
+            pos: senjin.math.Vec3.new(lt.x, 1.3, lt.z)
+            color: senjin.color.rgb(142, 224, 255)
+            radius: 6.0
+            intensity: 1.8 * (lt.timer / lt.max_timer)
+        })
+    }
+
+    // Cap projectile lights so scanline lighting stays ultra-fast
+    let added: u32 = 0
+    for pr in g.projectiles {
+        if added >= 6 { break }
+        env.add_light(senjin.lighting.PointLight {
+            pos: senjin.math.Vec3.new(pr.pos.x, 0.55, pr.pos.y)
+            color: senjin.color.rgb(255, 134, 48)
+            radius: 2.6
+            intensity: 0.9
+        })
+        added += 1
+    }
+
+    env
+}
+
+priv fn render_hd2d_scene(g: GameState, mut fb: senjin.framebuffer.Framebuffer) {
+    let env = build_light_env(g)
+
+    // 1. Twilight sky, mountains, and perspective lit pixel-art ground plane
+    senjin.hd2d.render_sky_and_ground(mut fb, g.camera, g.ground, env, g.elapsed)
+
+    // 2. Ground rings: faint pickup magnet aura + active Radiant Nova blast waves
+    senjin.hd2d.draw_ground_ring(
+        mut fb,
+        g.camera,
+        g.hero_pos.x,
+        g.hero_pos.y,
+        0.58,
+        20,
+        senjin.color.rgba(120, 210, 255, 72),
+    )
+    for nv in g.novas {
+        let alpha = (senjin.math.clamp_f32(nv.timer / 0.38, 0.0, 1.0) * 230.0).to_u8()
+        senjin.hd2d.draw_ground_ring(
+            mut fb,
+            g.camera,
+            nv.x,
+            nv.z,
+            nv.radius,
+            28,
+            senjin.color.rgba(255, 224, 112, alpha),
+        )
+        senjin.hd2d.draw_ground_ring(
+            mut fb,
+            g.camera,
+            nv.x,
+            nv.z,
+            nv.radius * 0.86,
+            24,
+            senjin.color.rgba(255, 146, 68, alpha / 2),
+        )
+    }
+
+    // 3. Gather all 2.5D vertical billboards into one depth-sorted list
+    let items: Vec<senjin.hd2d.BillboardItem> = []
+
+    // Scenery props (fade foreground tall props slightly if they occlude the hero)
+    for pr in g.props {
+        let dx = (pr.x - g.hero_pos.x).abs()
+        let dz = g.hero_pos.y - pr.z
+        let occluding = !pr.is_lantern && dz > 0.0 && dz < 2.2 && dx < pr.world_w * 0.72
+        let opacity: u8 = if occluding { 105 } else { 255 }
+        items.push(senjin.hd2d.BillboardItem {
+            pos: senjin.math.Vec3.new(pr.x, 0.0, pr.z)
+            sprite_id: pr.sprite_id
+            world_w: pr.world_w
+            world_h: pr.world_h
+            flip_x: false
+            flash_t: 0.0
+            fullbright: false
+            shadow_radius: pr.world_w * 0.44
+            opacity
+        })
+    }
+
+    // Hero billboard with subtle walk hop
+    let hero_hop = g.hero_walk_t.sin().abs() * 0.09
+    items.push(senjin.hd2d.BillboardItem {
+        pos: senjin.math.Vec3.new(g.hero_pos.x, hero_hop, g.hero_pos.y)
+        sprite_id: demo.sprites.SP_HERO
+        world_w: 0.96
+        world_h: 1.08
+        flip_x: g.hero_facing_left
+        flash_t: if g.hero_flash_t > 0.0 { 0.85 } else { 0.0 }
+        fullbright: false
+        shadow_radius: 0.38
+    })
+
+    // Orbiting Spirit Orbs
+    let n_orbs = orb_count(g.orb_level)
+    let oi: u32 = 0
+    while oi < n_orbs {
+        let op = orb_position(g, oi, n_orbs)
+        items.push(senjin.hd2d.BillboardItem {
+            pos: senjin.math.Vec3.new(op.x, 0.32 + (g.elapsed * 5.0 + oi.to_f32()).sin() * 0.08, op.y)
+            sprite_id: demo.sprites.SP_ORB
+            world_w: 0.48
+            world_h: 0.48
+            fullbright: true
+            shadow_radius: 0.16
+        })
+        oi += 1
+    }
+
+    // Enemies
+    for e in g.enemies {
+        let info = enemy_sprite_and_size(e.kind)
+        let hop = if e.kind is EnemyKind.Wisp {
+            0.3 + e.anim_phase.sin() * 0.14
+        } else {
+            e.anim_phase.sin().abs() * 0.08
+        }
+        items.push(senjin.hd2d.BillboardItem {
+            pos: senjin.math.Vec3.new(e.pos.x, hop, e.pos.y)
+            sprite_id: info.0
+            world_w: info.1
+            world_h: info.2
+            flip_x: e.facing_left
+            flash_t: if e.flash_t > 0.0 { 0.9 } else { 0.0 }
+            fullbright: e.kind is EnemyKind.Wisp
+            shadow_radius: e.radius * 0.95
+            hp_ratio: if e.max_hp > 0.0 { e.hp / e.max_hp } else { -1.0 }
+        })
+    }
+
+    // Sunfire Projectiles
+    for pr in g.projectiles {
+        items.push(senjin.hd2d.BillboardItem {
+            pos: senjin.math.Vec3.new(pr.pos.x, 0.42, pr.pos.y)
+            sprite_id: demo.sprites.SP_FIREBOLT
+            world_w: 0.44
+            world_h: 0.44
+            fullbright: true
+            shadow_radius: 0.14
+        })
+    }
+
+    // XP crystals & healing hearts
+    for pk in g.pickups {
+        let bob = 0.14 + pk.phase.sin().abs() * 0.14
+        items.push(senjin.hd2d.BillboardItem {
+            pos: senjin.math.Vec3.new(pk.pos.x, bob, pk.pos.y)
+            sprite_id: pk.sprite_id
+            world_w: 0.42
+            world_h: 0.42
+            fullbright: true
+            shadow_radius: 0.16
+        })
+    }
+
+    senjin.hd2d.render_billboards(mut fb, g.camera, items, g.sprites, env)
+
+    // 4. Additive warm bloom halos around lanterns, hero lantern, orbs, and firebolts
+    for pr in g.props {
+        if pr.is_lantern {
+            let p = g.camera.project(senjin.math.Vec3.new(pr.x, 0.72, pr.z), fb.width, fb.height)
+            if p.visible && p.depth < 24.0 {
+                let rad = senjin.math.clamp_i32((p.scale * 0.75).to_i32(), 4, 24)
+                senjin.postfx.draw_additive_glow(
+                    mut fb,
+                    p.sx.round().to_i32(),
+                    p.sy.round().to_i32(),
+                    rad,
+                    senjin.color.rgb(255, 178, 72),
+                    0.42,
+                )
+            }
+        }
+    }
+
+    let oi2: u32 = 0
+    while oi2 < n_orbs {
+        let op = orb_position(g, oi2, n_orbs)
+        let p = g.camera.project(senjin.math.Vec3.new(op.x, 0.52, op.y), fb.width, fb.height)
+        if p.visible {
+            let rad = senjin.math.clamp_i32((p.scale * 0.42).to_i32(), 4, 16)
+            senjin.postfx.draw_additive_glow(
+                mut fb,
+                p.sx.round().to_i32(),
+                p.sy.round().to_i32(),
+                rad,
+                senjin.color.rgb(92, 220, 255),
+                0.38,
+            )
+        }
+        oi2 += 1
+    }
+
+    // 5. Sky Lightning vertical beams
+    for lt in g.lightnings {
+        let alpha = (senjin.math.clamp_f32(lt.timer / lt.max_timer, 0.0, 1.0) * 240.0).to_u8()
+        senjin.hd2d.draw_sky_beam(
+            mut fb,
+            g.camera,
+            lt.x,
+            lt.z,
+            9.0,
+            4,
+            senjin.color.rgba(245, 255, 255, alpha),
+            senjin.color.rgba(96, 204, 255, alpha / 2),
+        )
+    }
+
+    // 6. 3D Particles & floating damage numbers
+    senjin.hd2d.render_particles(mut fb, g.camera, g.particles)
+
+    // 7. Signature Octopath HD-2D post-processing: Tilt-Shift DoF + Cinema Vignette!
+    if g.dof_enabled {
+        senjin.postfx.apply_tilt_shift_dof(mut fb, 0.52, 0.21, 2)
+        senjin.postfx.apply_vignette(mut fb, 0.46)
+    }
+}
+
+priv fn render_topdown_2d_scene(g: GameState, mut fb: senjin.framebuffer.Framebuffer) {
+    fb.clear(senjin.color.rgb(18, 22, 32))
+    // Flip Y for top-down so +Z (North) is UP on screen!
+    let zoom: f32 = 20.0
+    let hw = fb.width.to_f32() * 0.5
+    let hh = fb.height.to_f32() * 0.5
+
+    let tz: u32 = 0
+    while tz < WORLD_SIZE {
+        let tx: u32 = 0
+        while tx < WORLD_SIZE {
+            let sx = ((tx.to_f32() - g.hero_pos.x) * zoom + hw).round().to_i32()
+            let sy = (hh - ((tz + 1).to_f32() - g.hero_pos.y) * zoom).round().to_i32()
+            let t = g.ground.get(tx.to_i32(), tz.to_i32())
+            let c = match t {
+                1 => senjin.color.rgb(112, 108, 114),
+                2 => senjin.color.rgb(126, 130, 152),
+                3 => senjin.color.rgb(72, 118, 72),
+                4 => senjin.color.rgb(90, 96, 104),
+                5 => senjin.color.rgb(48, 92, 146),
+                6 => senjin.color.rgb(26, 40, 34),
+                _ => senjin.color.rgb(54, 92, 58),
+            }
+            senjin.render2d.fill_rect(mut fb, sx, sy, zoom.to_i32() - 1, zoom.to_i32() - 1, c)
+            tx += 1
+        }
+        tz += 1
+    }
+
+    for pr in g.props {
+        let sx = ((pr.x - g.hero_pos.x) * zoom + hw).round().to_i32()
+        let sy = (hh - (pr.z - g.hero_pos.y) * zoom).round().to_i32()
+        let c = if pr.is_lantern { senjin.color.GOLD } else { senjin.color.rgb(48, 86, 56) }
+        senjin.render2d.fill_circle(mut fb, sx, sy, (pr.solid_radius * zoom).to_i32(), c)
+    }
+
+    for pk in g.pickups {
+        let sx = ((pk.pos.x - g.hero_pos.x) * zoom + hw).round().to_i32()
+        let sy = (hh - (pk.pos.y - g.hero_pos.y) * zoom).round().to_i32()
+        senjin.render2d.fill_rect(mut fb, sx - 2, sy - 2, 5, 5, senjin.color.CYAN)
+    }
+
+    for e in g.enemies {
+        let sx = ((e.pos.x - g.hero_pos.x) * zoom + hw).round().to_i32()
+        let sy = (hh - (e.pos.y - g.hero_pos.y) * zoom).round().to_i32()
+        let c = if e.flash_t > 0.0 { senjin.color.WHITE } else { senjin.color.RED }
+        senjin.render2d.fill_circle(mut fb, sx, sy, (e.radius * zoom).to_i32(), c)
+    }
+
+    for pr in g.projectiles {
+        let sx = ((pr.pos.x - g.hero_pos.x) * zoom + hw).round().to_i32()
+        let sy = (hh - (pr.pos.y - g.hero_pos.y) * zoom).round().to_i32()
+        senjin.render2d.fill_circle(mut fb, sx, sy, 3, senjin.color.GOLD)
+    }
+
+    let n_orbs = orb_count(g.orb_level)
+    let oi: u32 = 0
+    while oi < n_orbs {
+        let op = orb_position(g, oi, n_orbs)
+        let sx = ((op.x - g.hero_pos.x) * zoom + hw).round().to_i32()
+        let sy = (hh - (op.y - g.hero_pos.y) * zoom).round().to_i32()
+        senjin.render2d.fill_circle(mut fb, sx, sy, 4, senjin.color.CYAN)
+        oi += 1
+    }
+
+    let hx = hw.to_i32()
+    let hy = hh.to_i32()
+    senjin.render2d.draw_circle(mut fb, hx, hy, (g.pickup_radius * zoom).to_i32(), senjin.color.rgba(100, 220, 255, 80))
+    senjin.render2d.fill_circle(mut fb, hx, hy, 6, senjin.color.WHITE)
+}
+
+priv fn upgrade_title(up: UpgradeKind) -> str {
+    match up {
+        UpgradeKind.SpiritOrbs => "SPIRIT ORBS",
+        UpgradeKind.SunfireBolts => "SUNFIRE BOLT",
+        UpgradeKind.RadiantNova => "RADIANT NOVA",
+        UpgradeKind.SkyLightning => "SKY LIGHTNING",
+        UpgradeKind.SwiftBoots => "SWIFT BOOTS",
+        UpgradeKind.MagnetAura => "MAGNET AURA",
+        UpgradeKind.VitalityHeal => "VITALITY",
+    }
+}
+
+priv fn upgrade_desc(up: UpgradeKind) -> str {
+    match up {
+        UpgradeKind.SpiritOrbs => "+1 ORB +DMG",
+        UpgradeKind.SunfireBolts => "+1 SHOT FAST",
+        UpgradeKind.RadiantNova => "BIGGER BLAST",
+        UpgradeKind.SkyLightning => "+1 BOLT +DMG",
+        UpgradeKind.SwiftBoots => "+MOVE SPEED",
+        UpgradeKind.MagnetAura => "+XP MAGNET",
+        UpgradeKind.VitalityHeal => "+20 MAX HEAL",
+    }
+}
+
+priv fn render_level_up_modal(g: GameState, mut fb: senjin.framebuffer.Framebuffer) {
+    let w = fb.width.to_i32()
+    let h = fb.height.to_i32()
+    senjin.render2d.fill_rect(mut fb, 0, 0, w, h, senjin.color.rgba(8, 10, 18, 165))
+
+    let title = "LEVEL ${g.level} - CHOOSE BLESSING"
+    let tw = senjin.font.measure_text_width(title, 2)
+    senjin.font.draw_text(mut fb, (w - tw) / 2, 34, title, 2, senjin.color.GOLD)
+
+    let card_w: i32 = 132
+    let card_h: i32 = 104
+    let gap: i32 = 14
+    let total_w = card_w * 3 + gap * 2
+    let start_x = (w - total_w) / 2
+    let cy: i32 = 76
+
+    for i in 0..g.choices.len() {
+        let up = g.choices[i]
+        let cx = start_x + i.to_i32() * (card_w + gap)
+        let selected = i == g.selected_choice
+        let bg = if selected { senjin.color.rgb(42, 48, 76) } else { senjin.color.rgb(24, 28, 44) }
+        let border = if selected { senjin.color.GOLD } else { senjin.color.rgb(96, 112, 146) }
+        senjin.render2d.fill_rect(mut fb, cx, cy, card_w, card_h, bg)
+        senjin.render2d.draw_rect(mut fb, cx, cy, card_w, card_h, border)
+        if selected {
+            senjin.render2d.draw_rect(mut fb, cx + 1, cy + 1, card_w - 2, card_h - 2, border)
+        }
+
+        let key_num = i + 1
+        senjin.font.draw_text(mut fb, cx + 8, cy + 10, "[$key_num]", 1, senjin.color.CYAN)
+        let name = upgrade_title(up)
+        senjin.font.draw_text(mut fb, cx + 8, cy + 34, name, 1, senjin.color.WHITE)
+        let desc = upgrade_desc(up)
+        senjin.font.draw_text(mut fb, cx + 8, cy + 56, desc, 1, senjin.color.rgb(186, 214, 194))
+        if selected {
+            senjin.font.draw_text(mut fb, cx + 8, cy + 84, "SPACE/ENTER", 1, senjin.color.GOLD)
+        }
+    }
+}
+
+priv fn render_game_over_modal(g: GameState, mut fb: senjin.framebuffer.Framebuffer) {
+    let w = fb.width.to_i32()
+    let h = fb.height.to_i32()
+    senjin.render2d.fill_rect(mut fb, 0, 0, w, h, senjin.color.rgba(16, 8, 12, 185))
+    let bx = (w - 260) / 2
+    let by = (h - 110) / 2
+    senjin.render2d.fill_rect(mut fb, bx, by, 260, 110, senjin.color.rgb(28, 22, 34))
+    senjin.render2d.draw_rect(mut fb, bx, by, 260, 110, senjin.color.RED)
+
+    let title = "FALLEN AT THE SHRINE"
+    let tw = senjin.font.measure_text_width(title, 1)
+    senjin.font.draw_text(mut fb, (w - tw) / 2, by + 16, title, 1, senjin.color.RED)
+
+    let stats = "LV ${g.level} | WAVE ${g.wave} | KILLS ${g.kills}"
+    let sw = senjin.font.measure_text_width(stats, 1)
+    senjin.font.draw_text(mut fb, (w - sw) / 2, by + 44, stats, 1, senjin.color.WHITE)
+
+    let retry = "PRESS R OR SPACE TO RETRY"
+    let rw = senjin.font.measure_text_width(retry, 1)
+    senjin.font.draw_text(mut fb, (w - rw) / 2, by + 76, retry, 1, senjin.color.GOLD)
+}
+
+priv fn format_clock(seconds: f32) -> str {
+    let total = seconds.to_u64()
+    let mins = total / 60
+    let secs = total % 60
+    let m_pad = if mins < 10 { "0$mins" } else { "$mins" }
+    let s_pad = if secs < 10 { "0$secs" } else { "$secs" }
+    "$m_pad:$s_pad"
+}
+
+pub fn GameState.render(g: GameState, mut fb: senjin.framebuffer.Framebuffer, fps: f32) {
+    match g.view_mode {
+        ViewMode.Hd2dDiorama => render_hd2d_scene(g, mut fb),
+        ViewMode.TopDown2D => render_topdown_2d_scene(g, mut fb),
+    }
+
+    let w = fb.width.to_i32()
+    let h = fb.height.to_i32()
+
+    // Top full-width XP bar
+    let xp_ratio = if g.xp_next > 0 {
+        senjin.math.clamp_f32(g.xp.to_f32() / g.xp_next.to_f32(), 0.0, 1.0)
+    } else {
+        0.0
+    }
+    senjin.render2d.fill_rect(mut fb, 0, 0, w, 5, senjin.color.rgb(16, 22, 36))
+    let xp_w = (w.to_f32() * xp_ratio).round().to_i32()
+    senjin.render2d.fill_rect(mut fb, 0, 0, xp_w, 5, senjin.color.rgb(72, 204, 255))
+
+    // HUD top bar
+    senjin.render2d.fill_rect(mut fb, 0, 5, w, 20, senjin.color.rgba(12, 14, 24, 178))
+
+    // HP bar on left
+    let hp_ratio = if g.hero_max_hp > 0.0 {
+        senjin.math.clamp_f32(g.hero_hp / g.hero_max_hp, 0.0, 1.0)
+    } else {
+        0.0
+    }
+    senjin.font.draw_text(mut fb, 6, 11, "HP", 1, senjin.color.rgb(245, 110, 118))
+    senjin.render2d.fill_rect(mut fb, 22, 11, 66, 7, senjin.color.rgb(42, 22, 28))
+    senjin.render2d.fill_rect(mut fb, 22, 11, (66.0 * hp_ratio).round().to_i32(), 7, senjin.color.rgb(228, 68, 78))
+    senjin.render2d.draw_rect(mut fb, 22, 11, 66, 7, senjin.color.rgba(255, 220, 220, 140))
+
+    let mid_hud = "LV ${g.level} | W${g.wave} | ${format_clock(g.elapsed)}"
+    let mid_w = senjin.font.measure_text_width(mid_hud, 1)
+    senjin.font.draw_text(mut fb, (w - mid_w) / 2, 11, mid_hud, 1, senjin.color.GOLD)
+
+    let fps_i = fps.round().to_u64()
+    let right_hud = "KILLS ${g.kills} | FPS $fps_i"
+    let rw = senjin.font.measure_text_width(right_hud, 1)
+    senjin.font.draw_text(mut fb, w - rw - 6, 11, right_hud, 1, senjin.color.CYAN)
+
+    // Bottom status / weapon strip
+    senjin.render2d.fill_rect(mut fb, 0, h - 15, w, 15, senjin.color.rgba(10, 12, 22, 172))
+    let dof_tag = if g.dof_enabled { "DOF:ON" } else { "DOF:OFF" }
+    let view_tag = match g.view_mode {
+        ViewMode.Hd2dDiorama => "HD-2D",
+        ViewMode.TopDown2D => "2D-MAP",
+    }
+    let bot = "ORB:${g.orb_level} BOLT:${g.bolt_level} NOVA:${g.nova_level} ZP:${g.lightning_level} | $view_tag $dof_tag | WASD TAB F"
+    senjin.font.draw_text(mut fb, 6, h - 11, bot, 1, senjin.color.rgb(194, 204, 224))
+
+    match g.phase {
+        Phase.LevelUp => render_level_up_modal(g, mut fb),
+        Phase.GameOver => render_game_over_modal(g, mut fb),
+        Phase.Playing => {},
+    }
+}

@@ -1,0 +1,46 @@
+namespace senjin.rand
+
+/// Fast deterministic xorshift64* PRNG for procedural terrain, particles, and spawns.
+@derive(Copy, Eq, Show)
+pub struct Rng {
+    pub state: u64
+}
+
+pub fn Rng.new(seed: u64) -> Rng {
+    let s = if seed == 0 { 0x9E3779B97F4A7C15u64 } else { seed }
+    Rng { state: s }
+}
+
+@overflow(wrap)
+pub fn Rng.next_u64(mut rng: Rng) -> u64 {
+    let x = rng.state
+    x ^= x >> 12
+    x ^= x << 25
+    x ^= x >> 27
+    rng.state = x
+    x * 0x2545F4914F6CDD1Du64
+}
+
+pub fn Rng.next_u32(mut rng: Rng) -> u32 {
+    (rng.next_u64() >> 32).to_u32()
+}
+
+/// Uniform `f32` in `[0.0, 1.0)`.
+pub fn Rng.next_f32(mut rng: Rng) -> f32 {
+    let bits = (rng.next_u64() >> 40).to_u32()
+    bits.to_f32() / 16777216.0
+}
+
+pub fn Rng.range_f32(mut rng: Rng, lo: f32, hi: f32) -> f32 {
+    lo + rng.next_f32() * (hi - lo)
+}
+
+pub fn Rng.range_i32(mut rng: Rng, lo: i32, hi_exclusive: i32) -> i32 {
+    if hi_exclusive <= lo { return lo }
+    let span = (hi_exclusive - lo).to_u64()
+    lo + (rng.next_u64() % span).to_i32()
+}
+
+pub fn Rng.chance(mut rng: Rng, prob: f32) -> bool {
+    rng.next_f32() < prob
+}

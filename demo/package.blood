@@ -1,0 +1,9 @@
+Package {
+    name: "senjin-demo"
+    version: "0.1.0"
+    entry: "demo.main"
+    deps: [
+        Dep { name: "senjin" }
+        Dep { name: "senjin.platform", allow_ffi: true }
+    ]
+}

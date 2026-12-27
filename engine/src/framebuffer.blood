@@ -1,0 +1,104 @@
+namespace senjin.framebuffer
+
+/// Software-rendered ARGB8888 pixel buffer plus depth and reusable post-FX scratch buffers.
+pub struct Framebuffer {
+    pub width: u32
+    pub height: u32
+    pub pixels: Vec<u32>
+    pub depth: Vec<f32>
+    pub scratch: Vec<u32>
+}
+
+pub fn Framebuffer.new(width: u32, height: u32) -> Framebuffer {
+    let count = width.to_u64() * height.to_u64()
+    let pixels = Vec.filled<u32>(count, 0xFF000000u32)
+    let depth = Vec.filled<f32>(width.to_u64(), 1000000.0)
+    let scratch = Vec.filled<u32>(count, 0xFF000000u32)
+    Framebuffer { width, height, pixels, depth, scratch }
+}
+
+pub fn Framebuffer.pixel_count(fb: Framebuffer) -> u64 {
+    fb.width.to_u64() * fb.height.to_u64()
+}
+
+pub fn Framebuffer.clear(mut fb: Framebuffer, color: senjin.color.Color) {
+    let packed = color.to_argb()
+    for p in mut fb.pixels {
+        p = packed
+    }
+}
+
+pub fn Framebuffer.clear_depth(mut fb: Framebuffer, far: f32) {
+    for d in mut fb.depth {
+        d = far
+    }
+}
+
+pub fn Framebuffer.set_pixel_argb(mut fb: Framebuffer, x: i32, y: i32, argb: u32) {
+    if x < 0 || y < 0 { return }
+    let ux = x.to_u32()
+    let uy = y.to_u32()
+    if ux >= fb.width || uy >= fb.height { return }
+    let idx = uy.to_u64() * fb.width.to_u64() + ux.to_u64()
+    fb.pixels[idx] = argb
+}
+
+pub fn Framebuffer.set_pixel(mut fb: Framebuffer, x: i32, y: i32, color: senjin.color.Color) {
+    if x < 0 || y < 0 || color.a == 0 { return }
+    let ux = x.to_u32()
+    let uy = y.to_u32()
+    if ux >= fb.width || uy >= fb.height { return }
+    let idx = uy.to_u64() * fb.width.to_u64() + ux.to_u64()
+    if color.a == 255 {
+        fb.pixels[idx] = color.to_argb()
+    } else {
+        fb.pixels[idx] = senjin.color.blend_argb(fb.pixels[idx], color)
+    }
+}
+
+/// Additively accumulates `color` (scaled by its alpha) onto the pixel at `(x, y)`.
+pub fn Framebuffer.add_pixel(mut fb: Framebuffer, x: i32, y: i32, color: senjin.color.Color) {
+    if x < 0 || y < 0 || color.a == 0 { return }
+    let ux = x.to_u32()
+    let uy = y.to_u32()
+    if ux >= fb.width || uy >= fb.height { return }
+    let idx = uy.to_u64() * fb.width.to_u64() + ux.to_u64()
+    let dst = fb.pixels[idx]
+    let sa = color.a.to_u32()
+    let ar = (color.r.to_u32() * sa) / 255
+    let ag = (color.g.to_u32() * sa) / 255
+    let ab = (color.b.to_u32() * sa) / 255
+    let nr = ((dst >> 16) & 0xFF) + ar
+    let ng = ((dst >> 8) & 0xFF) + ag
+    let nb = (dst & 0xFF) + ab
+    let cr = if nr > 255 { 255u32 } else { nr }
+    let cg = if ng > 255 { 255u32 } else { ng }
+    let cb = if nb > 255 { 255u32 } else { nb }
+    fb.pixels[idx] = 0xFF000000u32 | (cr << 16) | (cg << 8) | cb
+}
+
+pub fn Framebuffer.get_pixel_argb(fb: Framebuffer, x: i32, y: i32) -> u32 {
+    if x < 0 || y < 0 { return 0 }
+    let ux = x.to_u32()
+    let uy = y.to_u32()
+    if ux >= fb.width || uy >= fb.height { return 0 }
+    let idx = uy.to_u64() * fb.width.to_u64() + ux.to_u64()
+    fb.pixels[idx]
+}
+
+/// Encodes the framebuffer as a binary P6 PPM image (zero external dependencies).
+pub fn Framebuffer.to_ppm(fb: Framebuffer) -> std.bytes.Bytes {
+    let cap = 32u64 + fb.pixels.len() * 3
+    let out = std.bytes.Bytes.with_capacity(cap)
+    out.push_str("P6\n")
+    out.push_u64(fb.width.to_u64())
+    out.push_byte(' ')
+    out.push_u64(fb.height.to_u64())
+    out.push_str("\n255\n")
+    for p in fb.pixels {
+        out.push_byte(((p >> 16) & 0xFF).to_u8())
+        out.push_byte(((p >> 8) & 0xFF).to_u8())
+        out.push_byte((p & 0xFF).to_u8())
+    }
+    out
+}

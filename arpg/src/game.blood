@@ -1,0 +1,2080 @@
+namespace arpg.game
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Playing
+    Victory
+    Defeat
+}
+
+@derive(Copy, Eq, Show)
+pub enum LootKind {
+    Gold
+    Potion
+    RelicBlade
+    ArcaneRing
+}
+
+@derive(Copy, Show)
+pub struct Monster {
+    pub kind: arpg.dungeon.MonsterKind
+    pub pos: senjin.math.Vec2
+    pub knock_vel: senjin.math.Vec2
+    pub hp: f32
+    pub attack_cd: f32
+    pub special_cd: f32
+    pub telegraph_t: f32
+    pub telegraph_x: f32
+    pub telegraph_z: f32
+    pub chill_t: f32
+    pub flash_t: f32
+    pub anim_phase: f32
+    pub aggroed: bool
+    pub facing_left: bool
+}
+
+pub fn Monster.max_hp(m: Monster) -> f32 {
+    match m.kind {
+        arpg.dungeon.MonsterKind.Skeleton => 46.0,
+        arpg.dungeon.MonsterKind.Cultist => 38.0,
+        arpg.dungeon.MonsterKind.Wraith => 58.0,
+        arpg.dungeon.MonsterKind.EmberKing => 320.0,
+    }
+}
+
+pub fn Monster.speed(m: Monster) -> f32 {
+    match m.kind {
+        arpg.dungeon.MonsterKind.Skeleton => 2.25,
+        arpg.dungeon.MonsterKind.Cultist => 1.85,
+        arpg.dungeon.MonsterKind.Wraith => 2.85,
+        arpg.dungeon.MonsterKind.EmberKing => 2.15,
+    }
+}
+
+pub fn Monster.radius(m: Monster) -> f32 {
+    match m.kind {
+        arpg.dungeon.MonsterKind.Skeleton => 0.36,
+        arpg.dungeon.MonsterKind.Cultist => 0.34,
+        arpg.dungeon.MonsterKind.Wraith => 0.36,
+        arpg.dungeon.MonsterKind.EmberKing => 0.58,
+    }
+}
+
+pub fn Monster.damage(m: Monster) -> f32 {
+    match m.kind {
+        arpg.dungeon.MonsterKind.Skeleton => 11.0,
+        arpg.dungeon.MonsterKind.Cultist => 13.0,
+        arpg.dungeon.MonsterKind.Wraith => 14.0,
+        arpg.dungeon.MonsterKind.EmberKing => 22.0,
+    }
+}
+
+pub fn Monster.aggro_range(m: Monster) -> f32 {
+    match m.kind {
+        arpg.dungeon.MonsterKind.Skeleton => 6.8,
+        arpg.dungeon.MonsterKind.Cultist => 8.2,
+        arpg.dungeon.MonsterKind.Wraith => 7.5,
+        arpg.dungeon.MonsterKind.EmberKing => 8.8,
+    }
+}
+
+pub fn Monster.attack_range(m: Monster) -> f32 {
+    match m.kind {
+        arpg.dungeon.MonsterKind.Skeleton => 1.25,
+        arpg.dungeon.MonsterKind.Cultist => 5.8,
+        arpg.dungeon.MonsterKind.Wraith => 1.35,
+        arpg.dungeon.MonsterKind.EmberKing => 1.85,
+    }
+}
+
+pub fn Monster.xp_value(m: Monster) -> u32 {
+    match m.kind {
+        arpg.dungeon.MonsterKind.Skeleton => 28,
+        arpg.dungeon.MonsterKind.Cultist => 36,
+        arpg.dungeon.MonsterKind.Wraith => 44,
+        arpg.dungeon.MonsterKind.EmberKing => 250,
+    }
+}
+
+@derive(Copy, Show)
+pub struct Projectile {
+    pub from_player: bool
+    pub pos: senjin.math.Vec2
+    pub vel: senjin.math.Vec2
+    pub damage: f32
+    pub life: f32
+    pub pierce: u32
+    pub radius: f32
+    pub trail_cd: f32
+}
+
+@derive(Copy, Show)
+pub struct LootDrop {
+    pub kind: LootKind
+    pub pos: senjin.math.Vec2
+    pub vel_x: f32
+    pub vel_z: f32
+    pub elev: f32
+    pub vel_y: f32
+    pub amount: u32
+    pub phase: f32
+}
+
+@derive(Copy, Show)
+pub struct SlashFx {
+    pub x: f32
+    pub z: f32
+    pub angle: f32
+    pub half_arc: f32
+    pub radius: f32
+    pub timer: f32
+    pub max_timer: f32
+    pub combo: u32
+}
+
+@derive(Copy, Show)
+pub struct RingFx {
+    pub x: f32
+    pub z: f32
+    pub radius: f32
+    pub max_radius: f32
+    pub timer: f32
+    pub max_timer: f32
+    pub color: senjin.color.Color
+}
+
+@derive(Copy, Show)
+pub struct MovePing {
+    pub x: f32
+    pub z: f32
+    pub timer: f32
+}
+
+/// Complete state of the Isometric ARPG demo ("Senjin: Crypt of the Ember King").
+pub struct ArpgState {
+    pub map: senjin.iso.IsoMap
+    pub braziers: Vec<arpg.dungeon.Brazier>
+    pub chests: Vec<arpg.dungeon.Chest>
+    pub urns: Vec<arpg.dungeon.Urn>
+    pub sprites: Vec<senjin.render2d.Sprite>
+    pub camera: senjin.iso.IsoCamera
+    pub particles: senjin.particles.ParticleSystem
+    pub rng: senjin.rand.Rng
+
+    pub phase: Phase
+    pub time: f32
+    pub vp_w: u32
+    pub vp_h: u32
+
+    // Hero stats & progression
+    pub hero_pos: senjin.math.Vec2
+    pub hero_facing_left: bool
+    pub hero_aim_angle: f32
+    pub hero_walk_phase: f32
+    pub hero_hp: f32
+    pub hero_max_hp: f32
+    pub hero_mp: f32
+    pub hero_max_mp: f32
+    pub hero_atk: f32
+    pub hero_spell: f32
+    pub hero_armor: f32
+    pub hero_speed: f32
+    pub hero_flash_t: f32
+    pub hero_invuln_t: f32
+
+    pub level: u32
+    pub xp: u32
+    pub xp_next: u32
+    pub unspent_pts: u32
+    pub str_pts: u32
+    pub vit_pts: u32
+    pub int_pts: u32
+    pub gold: u32
+    pub potions: u32
+    pub kills: u32
+
+    // Action & skill cooldowns
+    pub cleave_cd: f32
+    pub cleave_combo: u32
+    pub combo_reset_t: f32
+    pub lance_cd: f32
+    pub nova_cd: f32
+    pub meteor_cd: f32
+    pub dash_cd: f32
+    pub dash_t: f32
+    pub dash_dir: senjin.math.Vec2
+    pub potion_cd: f32
+
+    // Mouse-driven navigation & hover state
+    pub mouse_x: i32
+    pub mouse_y: i32
+    pub mouse_world: senjin.math.Vec2
+    pub hover_tile: senjin.math.IVec2
+    pub hovered_enemy: i32
+    pub hovered_chest: i32
+    pub hovered_loot: i32
+    pub hovered_hud_slot: i32
+    pub has_move_target: bool
+    pub move_target: senjin.math.Vec2
+    pub chase_enemy: i32
+    pub move_ping: MovePing
+
+    // World entities & FX
+    pub monsters: Vec<Monster>
+    pub projectiles: Vec<Projectile>
+    pub loot: Vec<LootDrop>
+    pub slashes: Vec<SlashFx>
+    pub rings: Vec<RingFx>
+}
+
+priv fn make_monster(spawn: arpg.dungeon.MonsterSpawn) -> Monster {
+    let m = Monster {
+        kind: spawn.kind
+        pos: senjin.math.Vec2.new(spawn.x, spawn.z)
+        knock_vel: senjin.math.Vec2.zero()
+        hp: 0.0
+        attack_cd: 0.6
+        special_cd: if spawn.kind is arpg.dungeon.MonsterKind.EmberKing { 3.0 } else { 2.0 }
+        telegraph_t: 0.0
+        telegraph_x: spawn.x
+        telegraph_z: spawn.z
+        chill_t: 0.0
+        flash_t: 0.0
+        anim_phase: spawn.x * 0.7
+        aggroed: false
+        facing_left: spawn.kind is arpg.dungeon.MonsterKind.Cultist || spawn.kind is arpg.dungeon.MonsterKind.EmberKing
+    }
+    m.hp = m.max_hp()
+    m
+}
+
+pub fn monster_name(kind: arpg.dungeon.MonsterKind) -> str {
+    match kind {
+        arpg.dungeon.MonsterKind.Skeleton => "CRYPT SKELETON",
+        arpg.dungeon.MonsterKind.Cultist => "ASH CULTIST",
+        arpg.dungeon.MonsterKind.Wraith => "CISTERN WRAITH",
+        arpg.dungeon.MonsterKind.EmberKing => "EMBER KING (BOSS)",
+    }
+}
+
+pub fn ArpgState.new(vp_w: u32, vp_h: u32) -> ArpgState {
+    let layout = arpg.dungeon.build_crypt()
+    let monsters: Vec<Monster> = []
+    for sp in layout.spawns {
+        monsters.push(make_monster(sp))
+    }
+
+    let state = ArpgState {
+        map: layout.map
+        braziers: layout.braziers
+        chests: layout.chests
+        urns: layout.urns
+        sprites: arpg.sprites.build_atlas()
+        camera: senjin.iso.IsoCamera.new(layout.start_pos.x, layout.start_pos.y)
+        particles: senjin.particles.ParticleSystem.new(320)
+        rng: senjin.rand.Rng.new(0xA89C_150B_7741u64)
+
+        phase: Phase.Playing
+        time: 0.0
+        vp_w
+        vp_h
+
+        hero_pos: layout.start_pos
+        hero_facing_left: false
+        hero_aim_angle: 0.0
+        hero_walk_phase: 0.0
+        hero_hp: 120.0
+        hero_max_hp: 120.0
+        hero_mp: 80.0
+        hero_max_mp: 80.0
+        hero_atk: 20.0
+        hero_spell: 28.0
+        hero_armor: 2.0
+        hero_speed: 4.5
+        hero_flash_t: 0.0
+        hero_invuln_t: 0.0
+
+        level: 1
+        xp: 0
+        xp_next: 75
+        unspent_pts: 0
+        str_pts: 0
+        vit_pts: 0
+        int_pts: 0
+        gold: 0
+        potions: 3
+        kills: 0
+
+        cleave_cd: 0.0
+        cleave_combo: 0
+        combo_reset_t: 0.0
+        lance_cd: 0.0
+        nova_cd: 0.0
+        meteor_cd: 0.0
+        dash_cd: 0.0
+        dash_t: 0.0
+        dash_dir: senjin.math.Vec2.new(1.0, 0.0)
+        potion_cd: 0.0
+
+        mouse_x: (vp_w / 2).to_i32()
+        mouse_y: (vp_h / 2).to_i32()
+        mouse_world: layout.start_pos
+        hover_tile: senjin.math.IVec2.new(layout.start_pos.x.floor().to_i32(), layout.start_pos.y.floor().to_i32())
+        hovered_enemy: -1
+        hovered_chest: -1
+        hovered_loot: -1
+        hovered_hud_slot: -1
+        has_move_target: false
+        move_target: layout.start_pos
+        chase_enemy: -1
+        move_ping: MovePing { x: layout.start_pos.x, z: layout.start_pos.y, timer: 0.0 }
+
+        monsters
+        projectiles: []
+        loot: []
+        slashes: []
+        rings: []
+    }
+    state.map.mark_explored_radius(state.hero_pos.x, state.hero_pos.y, 7)
+    state
+}
+
+pub fn ArpgState.reset(mut g: ArpgState) {
+    let w = g.vp_w
+    let h = g.vp_h
+    g = ArpgState.new(w, h)
+}
+
+priv fn ArpgState.hero_elev(g: ArpgState) -> f32 {
+    g.map.get_height(g.hero_pos.x.floor().to_i32(), g.hero_pos.y.floor().to_i32())
+}
+
+priv fn ArpgState.spawn_loot(mut g: ArpgState, kind: LootKind, x: f32, z: f32, amount: u32) {
+    let ang = g.rng.range_f32(0.0, std.f32.TAU)
+    let spd = g.rng.range_f32(0.8, 1.9)
+    let sc = ang.sin_cos()
+    g.loot.push(LootDrop {
+        kind
+        pos: senjin.math.Vec2.new(x, z)
+        vel_x: sc.1 * spd
+        vel_z: sc.0 * spd
+        elev: 0.45
+        vel_y: g.rng.range_f32(2.6, 4.0)
+        amount
+        phase: g.rng.range_f32(0.0, std.f32.TAU)
+    })
+}
+
+priv fn ArpgState.grant_xp(mut g: ArpgState, amount: u32) {
+    g.xp += amount
+    while g.xp >= g.xp_next {
+        g.xp -= g.xp_next
+        g.level += 1
+        g.xp_next = (g.xp_next * 14) / 10 + 30
+        g.unspent_pts += 1
+        g.hero_max_hp += 12.0
+        g.hero_hp = senjin.math.clamp_f32(g.hero_hp + 35.0, 0.0, g.hero_max_hp)
+        g.hero_mp = g.hero_max_mp
+        g.rings.push(RingFx {
+            x: g.hero_pos.x
+            z: g.hero_pos.y
+            radius: 0.2
+            max_radius: 2.8
+            timer: 0.55
+            max_timer: 0.55
+            color: senjin.color.GOLD
+        })
+        g.particles.spawn_ring(
+            senjin.math.Vec3.new(g.hero_pos.x, g.hero_elev() + 0.3, g.hero_pos.y),
+            20,
+            2.6,
+            senjin.color.rgb(255, 244, 152),
+            senjin.color.rgb(248, 168, 42),
+        )
+        g.particles.spawn_text(
+            senjin.math.Vec3.new(g.hero_pos.x, g.hero_elev() + 1.5, g.hero_pos.y),
+            "LEVEL UP!",
+            senjin.color.GOLD,
+            1,
+        )
+    }
+}
+
+pub fn ArpgState.spend_stat_point(mut g: ArpgState, which: u32) {
+    if g.unspent_pts == 0 { return }
+    g.unspent_pts -= 1
+    let elev = g.hero_elev()
+    match which {
+        0 => {
+            g.str_pts += 1
+            g.hero_atk += 5.0
+            g.particles.spawn_text(senjin.math.Vec3.new(g.hero_pos.x, elev + 1.4, g.hero_pos.y), "+5 ATK", senjin.color.rgb(255, 132, 92), 1)
+        },
+        1 => {
+            g.vit_pts += 1
+            g.hero_max_hp += 25.0
+            g.hero_hp = senjin.math.clamp_f32(g.hero_hp + 30.0, 0.0, g.hero_max_hp)
+            g.hero_armor += 1.0
+            g.particles.spawn_text(senjin.math.Vec3.new(g.hero_pos.x, elev + 1.4, g.hero_pos.y), "+25 HP", senjin.color.rgb(118, 246, 146), 1)
+        },
+        _ => {
+            g.int_pts += 1
+            g.hero_max_mp += 20.0
+            g.hero_mp = g.hero_max_mp
+            g.hero_spell += 6.0
+            g.particles.spawn_text(senjin.math.Vec3.new(g.hero_pos.x, elev + 1.4, g.hero_pos.y), "+6 SPELL", senjin.color.rgb(112, 214, 255), 1)
+        },
+    }
+}
+
+priv fn ArpgState.damage_hero(mut g: ArpgState, raw_dmg: f32) {
+    if g.hero_invuln_t > 0.0 || !(g.phase is Phase.Playing) { return }
+    let dmg = if raw_dmg > g.hero_armor { raw_dmg - g.hero_armor } else { 2.0 }
+    g.hero_hp -= dmg
+    g.hero_flash_t = 0.22
+    g.hero_invuln_t = 0.35
+    g.camera.trigger_shake(0.18, 3.2)
+    let elev = g.hero_elev()
+    g.particles.spawn_burst(
+        mut g.rng,
+        senjin.math.Vec3.new(g.hero_pos.x, elev + 0.5, g.hero_pos.y),
+        8,
+        1.0,
+        2.6,
+        senjin.color.rgb(255, 92, 92),
+        senjin.color.rgb(142, 24, 34),
+        0.12,
+        false,
+    )
+    g.particles.spawn_text(
+        senjin.math.Vec3.new(g.hero_pos.x, elev + 1.2, g.hero_pos.y),
+        "-${dmg.round().to_i32()}",
+        senjin.color.rgb(255, 86, 86),
+        1,
+    )
+    if g.hero_hp <= 0.0 {
+        g.hero_hp = 0.0
+        g.phase = Phase.Defeat
+    }
+}
+
+priv fn ArpgState.damage_monster(
+    mut g: ArpgState,
+    idx: u64,
+    dmg: f32,
+    knock_dir: senjin.math.Vec2,
+    knock_force: f32,
+    chill: bool,
+) {
+    if idx >= g.monsters.len() { return }
+    let crit = g.rng.chance(0.18)
+    let final_dmg = if crit { dmg * 1.55 } else { dmg }
+    let m = g.monsters[idx]
+    m.hp -= final_dmg
+    m.flash_t = 0.16
+    m.aggroed = true
+    if chill {
+        m.chill_t = 2.6
+    }
+    let resist: f32 = if m.kind is arpg.dungeon.MonsterKind.EmberKing { 0.25 } else { 1.0 }
+    m.knock_vel = m.knock_vel.add(knock_dir.scale(knock_force * resist))
+    g.monsters[idx] = m
+
+    let elev = g.map.get_height(m.pos.x.floor().to_i32(), m.pos.y.floor().to_i32())
+    g.particles.spawn_burst(
+        mut g.rng,
+        senjin.math.Vec3.new(m.pos.x, elev + 0.55, m.pos.y),
+        if crit { 10 } else { 5 },
+        1.2,
+        3.0,
+        if crit { senjin.color.GOLD } else { senjin.color.rgb(255, 224, 168) },
+        senjin.color.rgb(218, 64, 42),
+        0.11,
+        true,
+    )
+    let txt = if crit { "${final_dmg.round().to_i32()}!" } else { "${final_dmg.round().to_i32()}" }
+    let col = if crit { senjin.color.GOLD } else { senjin.color.WHITE }
+    g.particles.spawn_text(senjin.math.Vec3.new(m.pos.x, elev + 1.1, m.pos.y), txt, col, 1)
+
+    if m.hp <= 0.0 {
+        g.kills += 1
+        g.grant_xp(m.xp_value())
+        g.particles.spawn_burst(
+            mut g.rng,
+            senjin.math.Vec3.new(m.pos.x, elev + 0.45, m.pos.y),
+            if m.kind is arpg.dungeon.MonsterKind.EmberKing { 32 } else { 14 },
+            1.4,
+            4.2,
+            senjin.color.rgb(255, 194, 72),
+            senjin.color.rgb(198, 42, 34),
+            0.15,
+            true,
+        )
+
+        // Drop ARPG loot
+        g.spawn_loot(LootKind.Gold, m.pos.x, m.pos.y, g.rng.range_i32(10, 26).to_u32())
+        if g.rng.chance(0.32) {
+            g.spawn_loot(LootKind.Potion, m.pos.x, m.pos.y, 1)
+        }
+        if m.kind is arpg.dungeon.MonsterKind.Wraith || m.kind is arpg.dungeon.MonsterKind.Cultist {
+            if g.rng.chance(0.35) {
+                g.spawn_loot(LootKind.ArcaneRing, m.pos.x, m.pos.y, 1)
+            }
+        }
+        if m.kind is arpg.dungeon.MonsterKind.EmberKing {
+            g.spawn_loot(LootKind.Gold, m.pos.x, m.pos.y, 120)
+            g.spawn_loot(LootKind.RelicBlade, m.pos.x, m.pos.y, 1)
+            g.spawn_loot(LootKind.ArcaneRing, m.pos.x, m.pos.y, 1)
+            g.camera.trigger_shake(0.45, 5.5)
+            g.rings.push(RingFx {
+                x: m.pos.x
+                z: m.pos.y
+                radius: 0.3
+                max_radius: 4.5
+                timer: 0.7
+                max_timer: 0.7
+                color: senjin.color.GOLD
+            })
+            g.phase = Phase.Victory
+        }
+
+        // Remove monster via swap-remove and update chase index
+        let last = g.monsters.len() - 1
+        if idx != last {
+            g.monsters[idx] = g.monsters[last]
+            if g.chase_enemy == last.to_i32() {
+                g.chase_enemy = idx.to_i32()
+            } else if g.chase_enemy == idx.to_i32() {
+                g.chase_enemy = -1
+            }
+        } else if g.chase_enemy == idx.to_i32() {
+            g.chase_enemy = -1
+        }
+        g.monsters.truncate(last)
+    }
+}
+
+priv fn ArpgState.smash_urns_in_radius(mut g: ArpgState, cx: f32, cz: f32, r: f32) {
+    let center = senjin.math.Vec2.new(cx, cz)
+    let i: u64 = 0
+    while i < g.urns.len() {
+        let u = g.urns[i]
+        if u.alive && senjin.math.Vec2.new(u.x, u.z).dist(center) <= r {
+            u.alive = false
+            g.urns[i] = u
+            let elev = g.map.get_height(u.x.floor().to_i32(), u.z.floor().to_i32())
+            g.particles.spawn_burst(
+                mut g.rng,
+                senjin.math.Vec3.new(u.x, elev + 0.35, u.z),
+                10,
+                1.0,
+                2.8,
+                senjin.color.rgb(206, 146, 98),
+                senjin.color.rgb(112, 68, 42),
+                0.12,
+                false,
+            )
+            if g.rng.chance(0.42) {
+                g.spawn_loot(LootKind.Potion, u.x, u.z, 1)
+            } else {
+                g.spawn_loot(LootKind.Gold, u.x, u.z, g.rng.range_i32(6, 16).to_u32())
+            }
+        }
+        i += 1
+    }
+}
+
+priv fn ArpgState.open_chest(mut g: ArpgState, idx: u64) {
+    if idx >= g.chests.len() || g.chests[idx].opened { return }
+    let c = g.chests[idx]
+    c.opened = true
+    g.chests[idx] = c
+
+    let elev = g.map.get_height(c.x.floor().to_i32(), c.z.floor().to_i32())
+    g.particles.spawn_burst(
+        mut g.rng,
+        senjin.math.Vec3.new(c.x, elev + 0.5, c.z),
+        18,
+        1.4,
+        3.4,
+        senjin.color.GOLD,
+        senjin.color.rgb(255, 246, 178),
+        0.14,
+        true,
+    )
+    g.particles.spawn_text(senjin.math.Vec3.new(c.x, elev + 1.2, c.z), "TREASURE!", senjin.color.GOLD, 1)
+    g.spawn_loot(LootKind.Gold, c.x, c.z, 25 * c.tier)
+    g.spawn_loot(LootKind.Potion, c.x, c.z, 1)
+    if c.tier == 1 || c.tier == 3 {
+        g.spawn_loot(LootKind.RelicBlade, c.x, c.z, 1)
+    } else {
+        g.spawn_loot(LootKind.ArcaneRing, c.x, c.z, 1)
+    }
+}
+
+/// Skill 1 (LMB): Iron Cleave 3-hit directional melee combo aimed toward `aim_angle`.
+pub fn ArpgState.cast_cleave(mut g: ArpgState, aim_angle: f32) {
+    if g.cleave_cd > 0.0 { return }
+    g.cleave_combo = (g.cleave_combo + 1) % 3
+    g.combo_reset_t = 0.95
+    let heavy = g.cleave_combo == 0
+    g.cleave_cd = if heavy { 0.36 } else { 0.25 }
+
+    let radius: f32 = if heavy { 2.45 } else { 2.05 }
+    let half_arc: f32 = if heavy { 1.25 } else { 0.95 }
+    let dmg = g.hero_atk * (if heavy { 1.45 } else { 1.0 })
+
+    g.slashes.push(SlashFx {
+        x: g.hero_pos.x
+        z: g.hero_pos.y
+        angle: aim_angle
+        half_arc
+        radius
+        timer: 0.16
+        max_timer: 0.16
+        combo: g.cleave_combo
+    })
+    if heavy {
+        g.camera.trigger_shake(0.12, 2.4)
+    }
+
+    // Check enemy hits inside cleave cone
+    let hit_any = false
+    let i: u64 = 0
+    while i < g.monsters.len() {
+        let m = g.monsters[i]
+        let diff = m.pos.sub(g.hero_pos)
+        let dist = diff.len()
+        if dist <= radius + m.radius() {
+            let ang = diff.y.atan2(diff.x)
+            let delta = senjin.math.wrap_angle(ang - aim_angle).abs()
+            if delta <= half_arc + 0.25 || dist < 0.85 {
+                let prev_len = g.monsters.len()
+                g.damage_monster(i, dmg, diff.normalized(), if heavy { 5.2 } else { 3.2 }, false)
+                hit_any = true
+                if g.monsters.len() < prev_len {
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    if hit_any {
+        // Basic attacks regenerate small Mana (classic ARPG builder-spender loop!)
+        g.hero_mp = senjin.math.clamp_f32(g.hero_mp + 6.0, 0.0, g.hero_max_mp)
+    }
+
+    let aim_dir = senjin.math.Vec2.from_angle(aim_angle)
+    let urn_center = g.hero_pos.add(aim_dir.scale(1.1))
+    g.smash_urns_in_radius(urn_center.x, urn_center.y, 1.4)
+}
+
+/// Skill 2 (RMB): Ember Lance piercing fireball aimed precisely at the mouse world point.
+pub fn ArpgState.cast_ember_lance(mut g: ArpgState, target_world: senjin.math.Vec2) {
+    if g.lance_cd > 0.0 || g.hero_mp < 14.0 { return }
+    g.hero_mp -= 14.0
+    g.lance_cd = 0.36
+    let dir = target_world.sub(g.hero_pos).normalized()
+    let fire_dir = if dir.len_sq() > 0.001 { dir } else { senjin.math.Vec2.from_angle(g.hero_aim_angle) }
+
+    g.projectiles.push(Projectile {
+        from_player: true
+        pos: g.hero_pos.add(fire_dir.scale(0.45))
+        vel: fire_dir.scale(11.5)
+        damage: g.hero_spell * 1.15
+        life: 1.15
+        pierce: 2
+        radius: 0.32
+        trail_cd: 0.0
+    })
+    let elev = g.hero_elev()
+    g.particles.spawn_burst(
+        mut g.rng,
+        senjin.math.Vec3.new(g.hero_pos.x + fire_dir.x * 0.4, elev + 0.5, g.hero_pos.y + fire_dir.y * 0.4),
+        6,
+        0.8,
+        2.2,
+        senjin.color.rgb(255, 224, 102),
+        senjin.color.rgb(242, 76, 32),
+        0.1,
+        true,
+    )
+}
+
+/// Skill 3 (Q): Whirlwind Flame Nova around the hero.
+pub fn ArpgState.cast_whirlwind_nova(mut g: ArpgState) {
+    if g.nova_cd > 0.0 || g.hero_mp < 22.0 { return }
+    g.hero_mp -= 22.0
+    g.nova_cd = 2.6
+    let radius: f32 = 3.25
+    let dmg = g.hero_spell * 1.35 + g.hero_atk * 0.45
+
+    g.rings.push(RingFx {
+        x: g.hero_pos.x
+        z: g.hero_pos.y
+        radius: 0.3
+        max_radius: radius
+        timer: 0.38
+        max_timer: 0.38
+        color: senjin.color.rgb(255, 166, 62)
+    })
+    g.camera.trigger_shake(0.2, 3.6)
+    g.particles.spawn_ring(
+        senjin.math.Vec3.new(g.hero_pos.x, g.hero_elev() + 0.35, g.hero_pos.y),
+        22,
+        4.2,
+        senjin.color.rgb(255, 228, 118),
+        senjin.color.rgb(232, 68, 34),
+    )
+
+    let i: u64 = 0
+    while i < g.monsters.len() {
+        let m = g.monsters[i]
+        let diff = m.pos.sub(g.hero_pos)
+        if diff.len() <= radius + m.radius() {
+            let prev_len = g.monsters.len()
+            g.damage_monster(i, dmg, diff.normalized(), 6.8, false)
+            if g.monsters.len() < prev_len {
+                continue
+            }
+        }
+        i += 1
+    }
+    g.smash_urns_in_radius(g.hero_pos.x, g.hero_pos.y, radius)
+}
+
+/// Skill 4 (E): Arcane Frost Call — cursor-targeted isometric AoE blast right where you point!
+pub fn ArpgState.cast_frost_call(mut g: ArpgState, target_world: senjin.math.Vec2) {
+    if g.meteor_cd > 0.0 || g.hero_mp < 26.0 { return }
+    g.hero_mp -= 26.0
+    g.meteor_cd = 3.2
+
+    // Clamp cast range to 7.2 tiles from hero
+    let diff = target_world.sub(g.hero_pos)
+    let dist = diff.len()
+    let cast_pos = if dist > 7.2 {
+        g.hero_pos.add(diff.normalized().scale(7.2))
+    } else {
+        target_world
+    }
+
+    let radius: f32 = 2.65
+    let dmg = g.hero_spell * 1.65
+    let elev = g.map.get_height(cast_pos.x.floor().to_i32(), cast_pos.y.floor().to_i32())
+
+    g.rings.push(RingFx {
+        x: cast_pos.x
+        z: cast_pos.y
+        radius: 0.25
+        max_radius: radius
+        timer: 0.45
+        max_timer: 0.45
+        color: senjin.color.rgb(112, 226, 255)
+    })
+    g.camera.trigger_shake(0.22, 4.0)
+    g.particles.spawn_burst(
+        mut g.rng,
+        senjin.math.Vec3.new(cast_pos.x, elev + 0.45, cast_pos.y),
+        24,
+        1.6,
+        4.6,
+        senjin.color.rgb(218, 252, 255),
+        senjin.color.rgb(58, 152, 246),
+        0.15,
+        true,
+    )
+
+    let i: u64 = 0
+    while i < g.monsters.len() {
+        let m = g.monsters[i]
+        let md = m.pos.sub(cast_pos)
+        if md.len() <= radius + m.radius() {
+            let prev_len = g.monsters.len()
+            g.damage_monster(i, dmg, md.normalized(), 3.8, true)
+            if g.monsters.len() < prev_len {
+                continue
+            }
+        }
+        i += 1
+    }
+    g.smash_urns_in_radius(cast_pos.x, cast_pos.y, radius)
+}
+
+/// Skill 5 (Space / MMB): Shadow Dash with invulnerability frames.
+pub fn ArpgState.cast_dash(mut g: ArpgState, move_dir: senjin.math.Vec2) {
+    if g.dash_cd > 0.0 { return }
+    let dir = if move_dir.len_sq() > 0.01 {
+        move_dir.normalized()
+    } else {
+        let to_mouse = g.mouse_world.sub(g.hero_pos).normalized()
+        if to_mouse.len_sq() > 0.01 { to_mouse } else { senjin.math.Vec2.from_angle(g.hero_aim_angle) }
+    }
+    g.dash_dir = dir
+    g.dash_t = 0.20
+    g.dash_cd = 1.45
+    g.hero_invuln_t = 0.28
+    g.has_move_target = false
+    g.chase_enemy = -1
+    g.particles.spawn_burst(
+        mut g.rng,
+        senjin.math.Vec3.new(g.hero_pos.x, g.hero_elev() + 0.4, g.hero_pos.y),
+        10,
+        0.8,
+        2.4,
+        senjin.color.rgb(168, 244, 255),
+        senjin.color.rgb(56, 128, 212),
+        0.12,
+        true,
+    )
+}
+
+/// Skill 6 (F / Key4): Crimson Health Flask.
+pub fn ArpgState.drink_potion(mut g: ArpgState) {
+    if g.potion_cd > 0.0 || g.potions == 0 || g.hero_hp >= g.hero_max_hp - 0.5 { return }
+    g.potions -= 1
+    g.potion_cd = 0.85
+    let heal: f32 = 52.0
+    g.hero_hp = senjin.math.clamp_f32(g.hero_hp + heal, 0.0, g.hero_max_hp)
+    let elev = g.hero_elev()
+    g.particles.spawn_burst(
+        mut g.rng,
+        senjin.math.Vec3.new(g.hero_pos.x, elev + 0.5, g.hero_pos.y),
+        12,
+        0.8,
+        2.4,
+        senjin.color.rgb(255, 138, 158),
+        senjin.color.rgb(224, 38, 62),
+        0.12,
+        true,
+    )
+    g.particles.spawn_text(senjin.math.Vec3.new(g.hero_pos.x, elev + 1.25, g.hero_pos.y), "+52 HP", senjin.color.rgb(122, 248, 146), 1)
+}
+
+/// Updates mouse hover queries (HUD slots, enemies, chests, loot, and isometric ground tile).
+priv fn ArpgState.update_mouse_hover(mut g: ArpgState, input: senjin.input.InputState) {
+    g.mouse_x = input.mouse_x
+    g.mouse_y = input.mouse_y
+    g.mouse_world = g.camera.screen_to_ground(input.mouse_x, input.mouse_y, g.hero_elev(), g.vp_w, g.vp_h)
+    g.hover_tile = senjin.math.IVec2.new(g.mouse_world.x.floor().to_i32(), g.mouse_world.y.floor().to_i32())
+
+    // Check HUD skill bar slot rects (centered bottom strip: 6 slots x 30px)
+    g.hovered_hud_slot = -1
+    let bar_x = (g.vp_w.to_i32() - 188) / 2
+    let bar_y = g.vp_h.to_i32() - 36
+    let si: i32 = 0
+    while si < 6 {
+        let sx = bar_x + si * 32
+        if input.mouse_in_rect(sx, bar_y, 28, 28) {
+            g.hovered_hud_slot = si
+        }
+        si += 1
+    }
+
+    // Check stat upgrade buttons if unspent points exist (slots 10, 11, 12)
+    if g.unspent_pts > 0 {
+        let ux = (g.vp_w.to_i32() - 164) / 2
+        let uy = g.vp_h.to_i32() - 56
+        let ui: i32 = 0
+        while ui < 3 {
+            if input.mouse_in_rect(ux + ui * 56, uy, 52, 15) {
+                g.hovered_hud_slot = 10 + ui
+            }
+            ui += 1
+        }
+    }
+
+    g.hovered_enemy = -1
+    g.hovered_chest = -1
+    g.hovered_loot = -1
+
+    // Do not hover world entities when pointer is over the bottom HUD panel
+    if input.mouse_y >= g.vp_h.to_i32() - 44 || g.hovered_hud_slot >= 0 {
+        return
+    }
+
+    // Screen-space picking against alive monsters (generous torso hitbox)
+    let best_d2: i32 = 22 * 22
+    for i in 0..g.monsters.len() {
+        let m = g.monsters[i]
+        let elev = g.map.get_height(m.pos.x.floor().to_i32(), m.pos.y.floor().to_i32())
+        let scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(m.pos.x, elev + 0.55, m.pos.y), g.vp_w, g.vp_h)
+        let dx = input.mouse_x - scr.x
+        let dy = input.mouse_y - scr.y
+        let d2 = dx * dx + dy * dy
+        let limit: i32 = if m.kind is arpg.dungeon.MonsterKind.EmberKing { 28 * 28 } else { 19 * 19 }
+        if d2 <= limit && d2 < best_d2 {
+            best_d2 = d2
+            g.hovered_enemy = i.to_i32()
+        }
+    }
+    if g.hovered_enemy >= 0 { return }
+
+    // Screen-space picking against unopened chests
+    for i in 0..g.chests.len() {
+        let c = g.chests[i]
+        if c.opened { continue }
+        let elev = g.map.get_height(c.x.floor().to_i32(), c.z.floor().to_i32())
+        let scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(c.x, elev + 0.35, c.z), g.vp_w, g.vp_h)
+        let dx = input.mouse_x - scr.x
+        let dy = input.mouse_y - scr.y
+        if dx * dx + dy * dy <= 16 * 16 {
+            g.hovered_chest = i.to_i32()
+            return
+        }
+    }
+
+    // Screen-space picking against dropped loot
+    for i in 0..g.loot.len() {
+        let l = g.loot[i]
+        let elev = g.map.get_height(l.pos.x.floor().to_i32(), l.pos.y.floor().to_i32())
+        let scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(l.pos.x, elev + l.elev + 0.2, l.pos.y), g.vp_w, g.vp_h)
+        let dx = input.mouse_x - scr.x
+        let dy = input.mouse_y - scr.y
+        if dx * dx + dy * dy <= 14 * 14 {
+            g.hovered_loot = i.to_i32()
+            return
+        }
+    }
+}
+
+pub fn ArpgState.update(mut g: ArpgState, input: senjin.input.InputState, dt: f32) {
+    g.time += dt
+    g.update_mouse_hover(input)
+
+    // Mouse wheel or Tab zooms camera smoothly
+    if input.mouse_wheel != 0 {
+        g.camera.adjust_zoom(input.mouse_wheel)
+    }
+    if input.just_pressed(senjin.input.Key.Tab) {
+        g.camera.target_zoom = if g.camera.target_zoom < 1.15 { 1.32 } else { 0.88 }
+    }
+
+    // Reset on R or clicking Play Again banner when finished
+    if !(g.phase is Phase.Playing) {
+        g.particles.update(dt)
+        g.camera.update_follow(mut g.rng, g.hero_pos.x, g.hero_pos.y, dt)
+        let restart_btn = input.mouse_in_rect(g.vp_w.to_i32() / 2 - 58, g.vp_h.to_i32() / 2 + 28, 116, 20)
+        if input.just_pressed(senjin.input.Key.KeyR) || (restart_btn && input.mouse_just_pressed(senjin.input.MouseButton.Left)) {
+            g.reset()
+        }
+        return
+    }
+
+    if input.just_pressed(senjin.input.Key.KeyR) {
+        g.reset()
+        return
+    }
+
+    // Tick cooldowns & passive Mana regen
+    g.hero_mp = senjin.math.clamp_f32(g.hero_mp + 8.5 * dt, 0.0, g.hero_max_mp)
+    if g.cleave_cd > 0.0 { g.cleave_cd -= dt }
+    if g.combo_reset_t > 0.0 {
+        g.combo_reset_t -= dt
+        if g.combo_reset_t <= 0.0 { g.cleave_combo = 0 }
+    }
+    if g.lance_cd > 0.0 { g.lance_cd -= dt }
+    if g.nova_cd > 0.0 { g.nova_cd -= dt }
+    if g.meteor_cd > 0.0 { g.meteor_cd -= dt }
+    if g.dash_cd > 0.0 { g.dash_cd -= dt }
+    if g.potion_cd > 0.0 { g.potion_cd -= dt }
+    if g.hero_flash_t > 0.0 { g.hero_flash_t -= dt }
+    if g.hero_invuln_t > 0.0 { g.hero_invuln_t -= dt }
+    if g.move_ping.timer > 0.0 { g.move_ping.timer -= dt }
+
+    // Aim hero toward mouse cursor in world space
+    let to_mouse = g.mouse_world.sub(g.hero_pos)
+    if to_mouse.len_sq() > 0.002 {
+        g.hero_aim_angle = to_mouse.y.atan2(to_mouse.x)
+        // Screen horizontal side of mouse relative to hero determines sprite flip
+        let hero_scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(g.hero_pos.x, g.hero_elev(), g.hero_pos.y), g.vp_w, g.vp_h)
+        if (input.mouse_x - hero_scr.x).abs() > 3 {
+            g.hero_facing_left = input.mouse_x < hero_scr.x
+        }
+    }
+
+    // 1. Isometric-aligned WASD / Arrow movement
+    let ix: f32 = 0.0
+    let iy: f32 = 0.0
+    if input.is_down(senjin.input.Key.A) || input.is_down(senjin.input.Key.Left) { ix -= 1.0 }
+    if input.is_down(senjin.input.Key.D) || input.is_down(senjin.input.Key.Right) { ix += 1.0 }
+    if input.is_down(senjin.input.Key.W) || input.is_down(senjin.input.Key.Up) { iy -= 1.0 }
+    if input.is_down(senjin.input.Key.S) || input.is_down(senjin.input.Key.Down) { iy += 1.0 }
+    let wasd_dir = senjin.iso.wasd_to_iso_dir(ix, iy)
+    let using_wasd = ix.abs() > 0.1 || iy.abs() > 0.1
+    if using_wasd {
+        g.has_move_target = false
+        g.chase_enemy = -1
+        if ix < -0.1 { g.hero_facing_left = true }
+        if ix > 0.1 { g.hero_facing_left = false }
+    }
+
+    // 2. Stat upgrade hotkeys (1/2/3) when unspent points exist
+    if g.unspent_pts > 0 {
+        if input.just_pressed(senjin.input.Key.Key1) { g.spend_stat_point(0) }
+        if input.just_pressed(senjin.input.Key.Key2) { g.spend_stat_point(1) }
+        if input.just_pressed(senjin.input.Key.Key3) { g.spend_stat_point(2) }
+    }
+
+    // 3. Keyboard skill bindings
+    if input.just_pressed(senjin.input.Key.KeyQ) { g.cast_whirlwind_nova() }
+    if input.just_pressed(senjin.input.Key.KeyE) { g.cast_frost_call(g.mouse_world) }
+    if input.just_pressed(senjin.input.Key.Space) || input.mouse_just_pressed(senjin.input.MouseButton.Middle) {
+        g.cast_dash(wasd_dir)
+    }
+    if input.just_pressed(senjin.input.Key.KeyF) || input.just_pressed(senjin.input.Key.Key4) {
+        g.drink_potion()
+    }
+
+    // 4. Right Mouse Button: Aimed Ember Lance (hold or click)
+    if input.mouse_down(senjin.input.MouseButton.Right) && g.hovered_hud_slot < 0 {
+        g.cast_ember_lance(g.mouse_world)
+    }
+
+    // 5. Left Mouse Button: HUD click, Enemy Attack/Chase, Chest/Loot interact, Force-Stand Attack, or Click-to-Move
+    let lmb_pressed = input.mouse_just_pressed(senjin.input.MouseButton.Left)
+    let lmb_held = input.mouse_down(senjin.input.MouseButton.Left)
+    if lmb_pressed && g.hovered_hud_slot >= 0 {
+        match g.hovered_hud_slot {
+            0 => g.cast_cleave(g.hero_aim_angle),
+            1 => g.cast_ember_lance(g.mouse_world),
+            2 => g.cast_whirlwind_nova(),
+            3 => g.cast_frost_call(g.mouse_world),
+            4 => g.cast_dash(wasd_dir),
+            5 => g.drink_potion(),
+            10 => g.spend_stat_point(0),
+            11 => g.spend_stat_point(1),
+            12 => g.spend_stat_point(2),
+            _ => {},
+        }
+    } else if lmb_held && g.hovered_hud_slot < 0 && input.mouse_y < g.vp_h.to_i32() - 44 {
+        if input.is_down(senjin.input.Key.Shift) {
+            // Classic ARPG Shift + LMB: stand still and cleave toward mouse
+            g.has_move_target = false
+            g.chase_enemy = -1
+            g.cast_cleave(g.hero_aim_angle)
+        } else if g.hovered_enemy >= 0 {
+            let m = g.monsters[g.hovered_enemy.to_u64()]
+            let dist = m.pos.dist(g.hero_pos)
+            if dist <= 2.15 + m.radius() {
+                g.has_move_target = false
+                g.chase_enemy = -1
+                let diff = m.pos.sub(g.hero_pos)
+                g.cast_cleave(diff.y.atan2(diff.x))
+            } else {
+                g.chase_enemy = g.hovered_enemy
+                g.has_move_target = false
+            }
+        } else if g.hovered_chest >= 0 && lmb_pressed {
+            let c = g.chests[g.hovered_chest.to_u64()]
+            g.move_target = senjin.math.Vec2.new(c.x, c.z)
+            g.has_move_target = true
+            g.chase_enemy = -1
+            g.move_ping = MovePing { x: c.x, z: c.z, timer: 0.45 }
+        } else if g.hovered_loot >= 0 && lmb_pressed {
+            let l = g.loot[g.hovered_loot.to_u64()]
+            g.move_target = l.pos
+            g.has_move_target = true
+            g.chase_enemy = -1
+            g.move_ping = MovePing { x: l.pos.x, z: l.pos.y, timer: 0.4 }
+        } else {
+            // Click-to-move on ground (also if holding LMB near an enemy while moving with WASD, slash!)
+            if using_wasd {
+                g.cast_cleave(g.hero_aim_angle)
+            } else {
+                g.move_target = g.mouse_world
+                g.has_move_target = true
+                g.chase_enemy = -1
+                if lmb_pressed {
+                    g.move_ping = MovePing { x: g.mouse_world.x, z: g.mouse_world.y, timer: 0.45 }
+                }
+            }
+        }
+    }
+
+    // 6. Execute Hero Motion (Dash > WASD > Chase Enemy > Click-to-Move)
+    let moved = false
+    if g.dash_t > 0.0 {
+        g.dash_t -= dt
+        let step = g.dash_dir.scale(13.2 * dt)
+        g.hero_pos = g.map.try_move(g.hero_pos, step, 0.32)
+        moved = true
+        g.particles.spawn(senjin.particles.Particle {
+            pos: senjin.math.Vec3.new(g.hero_pos.x, g.hero_elev() + 0.45, g.hero_pos.y)
+            vel: senjin.math.Vec3.new(0.0, 0.4, 0.0)
+            gravity: 0.5
+            drag: 0.92
+            age: 0.0
+            max_age: 0.22
+            size: 0.16
+            start_color: senjin.color.rgb(122, 226, 255)
+            end_color: senjin.color.rgb(34, 78, 168)
+            additive: true
+        })
+    } else if using_wasd {
+        let step = wasd_dir.scale(g.hero_speed * dt)
+        g.hero_pos = g.map.try_move(g.hero_pos, step, 0.32)
+        moved = true
+    } else if g.chase_enemy >= 0 && g.chase_enemy.to_u64() < g.monsters.len() {
+        let target_m = g.monsters[g.chase_enemy.to_u64()]
+        let diff = target_m.pos.sub(g.hero_pos)
+        let dist = diff.len()
+        if dist <= 1.95 + target_m.radius() {
+            g.cast_cleave(diff.y.atan2(diff.x))
+            g.chase_enemy = -1
+        } else {
+            let dir = diff.normalized()
+            g.hero_pos = g.map.try_move(g.hero_pos, dir.scale(g.hero_speed * dt), 0.32)
+            moved = true
+        }
+    } else if g.has_move_target {
+        let diff = g.move_target.sub(g.hero_pos)
+        let dist = diff.len()
+        if dist <= 0.18 {
+            g.has_move_target = false
+        } else {
+            let dir = diff.normalized()
+            let prev = g.hero_pos
+            g.hero_pos = g.map.try_move(g.hero_pos, dir.scale(g.hero_speed * dt), 0.32)
+            moved = true
+            // Stop trying to walk into a solid wall if blocked
+            if g.hero_pos.dist(prev) < 0.005 {
+                g.has_move_target = false
+            }
+        }
+    }
+
+    if moved {
+        g.hero_walk_phase += dt * 11.0
+        g.map.mark_explored_radius(g.hero_pos.x, g.hero_pos.y, 7)
+    }
+
+    // Auto-open adjacent chests on proximity
+    for ci in 0..g.chests.len() {
+        if !g.chests[ci].opened {
+            let cpos = senjin.math.Vec2.new(g.chests[ci].x, g.chests[ci].z)
+            if cpos.dist(g.hero_pos) <= 1.35 {
+                g.open_chest(ci)
+            }
+        }
+    }
+
+    // 7. Update Monsters & Boss AI
+    let mi: u64 = 0
+    while mi < g.monsters.len() {
+        let m = g.monsters[mi]
+        m.anim_phase += dt * 5.5
+        if m.flash_t > 0.0 { m.flash_t -= dt }
+        if m.chill_t > 0.0 { m.chill_t -= dt }
+        if m.attack_cd > 0.0 { m.attack_cd -= dt }
+        if m.special_cd > 0.0 { m.special_cd -= dt }
+
+        // Knockback decay
+        let m_rad = m.radius()
+        if m.knock_vel.len_sq() > 0.02 {
+            m.pos = g.map.try_move(m.pos, m.knock_vel.scale(dt), m_rad)
+            m.knock_vel = m.knock_vel.scale(0.84)
+        } else {
+            m.knock_vel = senjin.math.Vec2.zero()
+        }
+
+        let to_hero = g.hero_pos.sub(m.pos)
+        let dist = to_hero.len()
+        if !m.aggroed && dist <= m.aggro_range() && g.map.has_line_of_sight(m.pos, g.hero_pos) {
+            m.aggroed = true
+        }
+
+        if m.aggroed {
+            let m_scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(m.pos.x, 0.0, m.pos.y), g.vp_w, g.vp_h)
+            let h_scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(g.hero_pos.x, 0.0, g.hero_pos.y), g.vp_w, g.vp_h)
+            m.facing_left = h_scr.x < m_scr.x
+
+            let spd = m.speed() * (if m.chill_t > 0.0 { 0.55 } else { 1.0 })
+            let m_dmg = m.damage()
+            let m_atk_r = m.attack_range()
+
+            // Boss Ember Slam telegraph execution
+            if m.telegraph_t > 0.0 {
+                m.telegraph_t -= dt
+                if m.telegraph_t <= 0.0 {
+                    let slam_p = senjin.math.Vec2.new(m.telegraph_x, m.telegraph_z)
+                    let slam_r: f32 = 2.6
+                    g.rings.push(RingFx {
+                        x: slam_p.x
+                        z: slam_p.y
+                        radius: 0.3
+                        max_radius: slam_r
+                        timer: 0.42
+                        max_timer: 0.42
+                        color: senjin.color.rgb(255, 112, 46)
+                    })
+                    g.camera.trigger_shake(0.28, 4.4)
+                    g.particles.spawn_ring(
+                        senjin.math.Vec3.new(slam_p.x, 0.35, slam_p.y),
+                        24,
+                        4.2,
+                        senjin.color.rgb(255, 206, 86),
+                        senjin.color.rgb(218, 44, 24),
+                    )
+                    if g.hero_pos.dist(slam_p) <= slam_r + 0.3 {
+                        g.damage_hero(m_dmg * 1.35)
+                    }
+                    // Also fire 8 radial ember bolts from the boss!
+                    let b: i32 = 0
+                    while b < 8 {
+                        let a = b.to_f32() * (std.f32.TAU / 8.0) + g.time * 0.4
+                        let d = senjin.math.Vec2.from_angle(a)
+                        g.projectiles.push(Projectile {
+                            from_player: false
+                            pos: m.pos.add(d.scale(0.6))
+                            vel: d.scale(5.4)
+                            damage: 14.0
+                            life: 1.8
+                            pierce: 0
+                            radius: 0.24
+                            trail_cd: 0.0
+                        })
+                        b += 1
+                    }
+                }
+            } else {
+                match m.kind {
+                    arpg.dungeon.MonsterKind.Cultist => {
+                        // Maintain medium range and fire dark bolts
+                        if dist > m_atk_r {
+                            m.pos = g.map.try_move(m.pos, to_hero.normalized().scale(spd * dt), m_rad)
+                        } else if dist < 2.6 {
+                            m.pos = g.map.try_move(m.pos, to_hero.normalized().scale(-spd * 0.7 * dt), m_rad)
+                        }
+                        if dist <= m_atk_r + 0.6 && m.attack_cd <= 0.0 && g.map.has_line_of_sight(m.pos, g.hero_pos) {
+                            m.attack_cd = 1.65
+                            let dir = to_hero.normalized()
+                            g.projectiles.push(Projectile {
+                                from_player: false
+                                pos: m.pos.add(dir.scale(0.4))
+                                vel: dir.scale(6.2)
+                                damage: m_dmg
+                                life: 1.7
+                                pierce: 0
+                                radius: 0.22
+                                trail_cd: 0.0
+                            })
+                        }
+                    },
+                    arpg.dungeon.MonsterKind.EmberKing => {
+                        if m.special_cd <= 0.0 && dist <= 7.5 {
+                            m.special_cd = 4.2
+                            m.telegraph_t = 0.95
+                            m.telegraph_x = g.hero_pos.x
+                            m.telegraph_z = g.hero_pos.y
+                        } else if dist > m_atk_r {
+                            m.pos = g.map.try_move(m.pos, to_hero.normalized().scale(spd * dt), m_rad)
+                        } else if m.attack_cd <= 0.0 {
+                            m.attack_cd = 1.15
+                            g.damage_hero(m_dmg)
+                        }
+                    },
+                    _ => {
+                        // Skeleton & Wraith melee pursuit + separation
+                        let move_v = to_hero.normalized()
+                        for oi in 0..g.monsters.len() {
+                            if oi == mi { continue }
+                            let other = g.monsters[oi]
+                            let sep = m.pos.sub(other.pos)
+                            let d2 = sep.len_sq()
+                            if d2 > 0.0001 && d2 < 0.75 {
+                                move_v = move_v.add(sep.normalized().scale(0.65))
+                            }
+                        }
+                        if dist > m_atk_r * 0.82 {
+                            m.pos = g.map.try_move(m.pos, move_v.normalized().scale(spd * dt), m_rad)
+                        }
+                        if dist <= m_atk_r && m.attack_cd <= 0.0 {
+                            m.attack_cd = 1.05
+                            g.damage_hero(m_dmg)
+                        }
+                    },
+                }
+            }
+        }
+
+        g.monsters[mi] = m
+        mi += 1
+    }
+
+    // 8. Update Projectiles
+    let pi: u64 = 0
+    while pi < g.projectiles.len() {
+        let p = g.projectiles[pi]
+        p.life -= dt
+        p.pos = p.pos.add(p.vel.scale(dt))
+        p.trail_cd -= dt
+        if p.trail_cd <= 0.0 {
+            p.trail_cd = 0.03
+            let elev = g.map.get_height(p.pos.x.floor().to_i32(), p.pos.y.floor().to_i32())
+            g.particles.spawn(senjin.particles.Particle {
+                pos: senjin.math.Vec3.new(p.pos.x, elev + 0.55, p.pos.y)
+                vel: senjin.math.Vec3.new(0.0, 0.35, 0.0)
+                gravity: 0.4
+                drag: 0.92
+                age: 0.0
+                max_age: 0.18
+                size: 0.10
+                start_color: if p.from_player { senjin.color.rgb(255, 206, 86) } else { senjin.color.rgb(206, 98, 255) }
+                end_color: if p.from_player { senjin.color.rgb(218, 52, 24) } else { senjin.color.rgb(74, 24, 128) }
+                additive: true
+            })
+        }
+
+        let dead = p.life <= 0.0
+        let tile = g.map.get_tile(p.pos.x.floor().to_i32(), p.pos.y.floor().to_i32())
+        if tile == senjin.iso.TILE_WALL || tile == senjin.iso.TILE_PILLAR || tile == senjin.iso.TILE_VOID {
+            dead = true
+            let elev = 0.55
+            g.particles.spawn_burst(
+                mut g.rng,
+                senjin.math.Vec3.new(p.pos.x, elev, p.pos.y),
+                6,
+                0.8,
+                2.2,
+                if p.from_player { senjin.color.GOLD } else { senjin.color.rgb(198, 92, 248) },
+                senjin.color.rgb(184, 48, 28),
+                0.1,
+                true,
+            )
+        }
+
+        if !dead && p.from_player {
+            g.smash_urns_in_radius(p.pos.x, p.pos.y, 0.65)
+            let mi2: u64 = 0
+            while mi2 < g.monsters.len() {
+                let m = g.monsters[mi2]
+                if senjin.math.circles_overlap(p.pos, p.radius, m.pos, m.radius()) {
+                    g.damage_monster(mi2, p.damage, p.vel.normalized(), 3.6, false)
+                    if p.pierce > 0 {
+                        p.pierce -= 1
+                        p.pos = p.pos.add(p.vel.normalized().scale(0.45))
+                    } else {
+                        dead = true
+                    }
+                    break
+                }
+                mi2 += 1
+            }
+        } else if !dead && !p.from_player {
+            if senjin.math.circles_overlap(p.pos, p.radius, g.hero_pos, 0.34) {
+                g.damage_hero(p.damage)
+                dead = true
+            }
+        }
+
+        if dead {
+            let last = g.projectiles.len() - 1
+            if pi != last { g.projectiles[pi] = g.projectiles[last] }
+            g.projectiles.truncate(last)
+        } else {
+            g.projectiles[pi] = p
+            pi += 1
+        }
+    }
+
+    // 9. Update Loot Physics & Pickup
+    let li: u64 = 0
+    while li < g.loot.len() {
+        let l = g.loot[li]
+        l.phase += dt * 4.5
+        if l.elev > 0.0 || l.vel_y > 0.0 {
+            l.vel_y -= 11.5 * dt
+            l.elev += l.vel_y * dt
+            l.pos = g.map.try_move(l.pos, senjin.math.Vec2.new(l.vel_x * dt, l.vel_z * dt), 0.2)
+            if l.elev <= 0.0 {
+                l.elev = 0.0
+                l.vel_y = 0.0
+                l.vel_x = 0.0
+                l.vel_z = 0.0
+            }
+        }
+
+        let d = l.pos.dist(g.hero_pos)
+        if d <= 1.1 && l.elev <= 0.15 {
+            let elev = g.hero_elev()
+            match l.kind {
+                LootKind.Gold => {
+                    g.gold += l.amount
+                    g.particles.spawn_text(senjin.math.Vec3.new(l.pos.x, elev + 0.9, l.pos.y), "+${l.amount}G", senjin.color.GOLD, 1)
+                },
+                LootKind.Potion => {
+                    g.potions += 1
+                    g.particles.spawn_text(senjin.math.Vec3.new(l.pos.x, elev + 0.9, l.pos.y), "+FLASK", senjin.color.rgb(255, 118, 138), 1)
+                },
+                LootKind.RelicBlade => {
+                    g.hero_atk += 6.0
+                    g.particles.spawn_text(senjin.math.Vec3.new(l.pos.x, elev + 1.1, l.pos.y), "RELIC BLADE +6 ATK", senjin.color.rgb(255, 178, 72), 1)
+                },
+                LootKind.ArcaneRing => {
+                    g.hero_spell += 6.0
+                    g.hero_max_mp += 12.0
+                    g.hero_mp = senjin.math.clamp_f32(g.hero_mp + 20.0, 0.0, g.hero_max_mp)
+                    g.particles.spawn_text(senjin.math.Vec3.new(l.pos.x, elev + 1.1, l.pos.y), "SIGNET +6 SPELL", senjin.color.rgb(112, 224, 255), 1)
+                },
+            }
+            let last = g.loot.len() - 1
+            if li != last { g.loot[li] = g.loot[last] }
+            g.loot.truncate(last)
+        } else {
+            g.loot[li] = l
+            li += 1
+        }
+    }
+
+    // 10. Update Slashes, Rings, Particles, Camera
+    let si: u64 = 0
+    while si < g.slashes.len() {
+        g.slashes[si].timer -= dt
+        if g.slashes[si].timer <= 0.0 {
+            let last = g.slashes.len() - 1
+            if si != last { g.slashes[si] = g.slashes[last] }
+            g.slashes.truncate(last)
+        } else {
+            si += 1
+        }
+    }
+
+    let ri: u64 = 0
+    while ri < g.rings.len() {
+        g.rings[ri].timer -= dt
+        if g.rings[ri].timer <= 0.0 {
+            let last = g.rings.len() - 1
+            if ri != last { g.rings[ri] = g.rings[last] }
+            g.rings.truncate(last)
+        } else {
+            let t = 1.0 - (g.rings[ri].timer / g.rings[ri].max_timer)
+            g.rings[ri].radius = std.f32.lerp(0.25, g.rings[ri].max_radius, t)
+            ri += 1
+        }
+    }
+
+    g.particles.update(dt)
+    g.camera.update_follow(mut g.rng, g.hero_pos.x, g.hero_pos.y, dt)
+}
+
+priv fn ArpgState.build_lighting(g: ArpgState) -> senjin.lighting.LightEnv {
+    let env = senjin.lighting.LightEnv {
+        ambient: senjin.lighting.LightRgb { r: 0.28, g: 0.30, b: 0.42 }
+        fog_color: senjin.color.rgb(14, 14, 24)
+        fog_start: 16.0
+        fog_end: 30.0
+        lights: []
+    }
+    // Warm Hero Lantern Glow
+    let h_pulse = 1.08 + 0.06 * (g.time * 4.0).sin()
+    env.add_light(senjin.lighting.PointLight {
+        pos: senjin.math.Vec3.new(g.hero_pos.x, g.hero_elev() + 1.15, g.hero_pos.y)
+        color: senjin.color.rgb(255, 224, 168)
+        radius: 5.4
+        intensity: h_pulse
+    })
+
+    // Flickering Dungeon Braziers (culled to nearby camera range for speed)
+    for b in g.braziers {
+        let dx = b.x - g.camera.target_x
+        let dz = b.z - g.camera.target_z
+        if dx * dx + dz * dz < 196.0 {
+            let flick = 1.25 + 0.16 * (g.time * 7.2 + b.phase).sin() + 0.08 * (g.time * 13.4 + b.phase * 2.0).cos()
+            let elev = g.map.get_height(b.x.floor().to_i32(), b.z.floor().to_i32())
+            env.add_light(senjin.lighting.PointLight {
+                pos: senjin.math.Vec3.new(b.x, elev + 1.25, b.z)
+                color: if b.blue_flame { senjin.color.rgb(92, 206, 255) } else { senjin.color.rgb(255, 168, 72) }
+                radius: 5.8
+                intensity: flick
+            })
+        }
+    }
+
+    // Dynamic lights on active firebolts & darkbolts
+    for p in g.projectiles {
+        env.add_light(senjin.lighting.PointLight {
+            pos: senjin.math.Vec3.new(p.pos.x, 0.7, p.pos.y)
+            color: if p.from_player { senjin.color.rgb(255, 152, 54) } else { senjin.color.rgb(192, 82, 248) }
+            radius: 3.4
+            intensity: 1.35
+        })
+    }
+
+    // Active explosion/nova rings cast brief bright flashes
+    for r in g.rings {
+        env.add_light(senjin.lighting.PointLight {
+            pos: senjin.math.Vec3.new(r.x, 0.8, r.z)
+            color: r.color
+            radius: r.max_radius + 1.8
+            intensity: 1.4 * (r.timer / r.max_timer)
+        })
+    }
+
+    env
+}
+
+priv fn draw_resource_globe(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    ratio: f32,
+    fill_hi: senjin.color.Color,
+    fill_lo: senjin.color.Color,
+    val: i32,
+    max_val: i32,
+) {
+    let clamped = senjin.math.clamp_f32(ratio, 0.0, 1.0)
+    let fill_top = cy + radius - ((radius * 2).to_f32() * clamped).round().to_i32()
+    let r2 = radius * radius
+    let dy = -radius
+    while dy <= radius {
+        let dx = -radius
+        while dx <= radius {
+            let d2 = dx * dx + dy * dy
+            if d2 <= r2 {
+                let py = cy + dy
+                let px = cx + dx
+                let c = if py >= fill_top {
+                    let t = senjin.math.clamp_f32((py - (cy - radius)).to_f32() / (radius * 2).to_f32(), 0.0, 1.0)
+                    senjin.color.lerp(fill_hi, fill_lo, t)
+                } else {
+                    senjin.color.rgb(22, 18, 28)
+                }
+                // Subtle glass highlight in upper-left quadrant
+                let final_c = if dx < -radius / 4 && dy < -radius / 4 && d2 < (r2 * 5) / 8 {
+                    senjin.color.lerp(c, senjin.color.WHITE, 0.28)
+                } else {
+                    c
+                }
+                fb.set_pixel(px, py, final_c)
+            }
+            dx += 1
+        }
+        dy += 1
+    }
+    senjin.render2d.draw_circle(mut fb, cx, cy, radius, senjin.color.rgb(178, 152, 92))
+    senjin.render2d.draw_circle(mut fb, cx, cy, radius + 1, senjin.color.rgb(34, 28, 38))
+
+    let label = "$val/$max_val"
+    let tw = senjin.font.measure_text_width(label, 1)
+    senjin.font.draw_text(mut fb, cx - tw / 2 + 1, cy - 3, label, 1, senjin.color.rgba(8, 8, 12, 230))
+    senjin.font.draw_text(mut fb, cx - tw / 2, cy - 4, label, 1, senjin.color.WHITE)
+}
+
+priv fn draw_skill_slot(
+    mut fb: senjin.framebuffer.Framebuffer,
+    x: i32,
+    y: i32,
+    key_lbl: str,
+    name_lbl: str,
+    accent: senjin.color.Color,
+    cd_ratio: f32,
+    can_afford: bool,
+    hovered: bool,
+) {
+    let bg = if hovered { senjin.color.rgb(46, 44, 62) } else { senjin.color.rgb(24, 24, 36) }
+    senjin.render2d.fill_rect(mut fb, x, y, 28, 28, bg)
+
+    // Accent icon core
+    let core_c = if can_afford { accent } else { accent.scale_rgb(0.4) }
+    senjin.render2d.fill_rect(mut fb, x + 5, y + 5, 18, 14, core_c.scale_rgb(0.42))
+    senjin.render2d.draw_rect(mut fb, x + 5, y + 5, 18, 14, core_c)
+    let nw = senjin.font.measure_text_width(name_lbl, 1)
+    senjin.font.draw_text(mut fb, x + 14 - nw / 2, y + 9, name_lbl, 1, if can_afford { senjin.color.WHITE } else { senjin.color.rgb(138, 138, 152) })
+
+    // Cooldown dark overlay sweep from bottom
+    if cd_ratio > 0.01 {
+        let ch = (26.0 * senjin.math.clamp_f32(cd_ratio, 0.0, 1.0)).round().to_i32()
+        senjin.render2d.fill_rect(mut fb, x + 1, y + 27 - ch, 26, ch, senjin.color.rgba(8, 8, 16, 175))
+    }
+
+    // Keycap badge along bottom of slot
+    let kw = senjin.font.measure_text_width(key_lbl, 1)
+    senjin.font.draw_text(mut fb, x + 14 - kw / 2, y + 20, key_lbl, 1, senjin.color.GOLD)
+
+    let border = if hovered { senjin.color.GOLD } else { senjin.color.rgb(108, 98, 84) }
+    senjin.render2d.draw_rect(mut fb, x, y, 28, 28, border)
+}
+
+priv fn ArpgState.render_minimap(g: ArpgState, mut fb: senjin.framebuffer.Framebuffer) {
+    let cell: i32 = 2
+    let mw = g.map.width.to_i32() * cell
+    let mh = g.map.height.to_i32() * cell
+    let ox = fb.width.to_i32() - mw - 8
+    let oy = 8
+
+    senjin.render2d.fill_rect(mut fb, ox - 2, oy - 2, mw + 4, mh + 4, senjin.color.rgba(10, 10, 18, 210))
+    senjin.render2d.draw_rect(mut fb, ox - 2, oy - 2, mw + 4, mh + 4, senjin.color.rgb(142, 122, 78))
+
+    let tz: i32 = 0
+    while tz < g.map.height.to_i32() {
+        let tx: i32 = 0
+        while tx < g.map.width.to_i32() {
+            if g.map.is_explored(tx, tz) {
+                let tile = g.map.get_tile(tx, tz)
+                let col = match tile {
+                    1 => senjin.color.rgb(78, 82, 102),
+                    2 => senjin.color.rgb(154, 48, 56),
+                    3 => senjin.color.rgb(48, 118, 178),
+                    4 => senjin.color.rgb(92, 62, 98),
+                    5 => senjin.color.rgb(66, 102, 72),
+                    6 => senjin.color.rgb(142, 146, 166),
+                    7 => senjin.color.rgb(212, 178, 84),
+                    8 => senjin.color.rgb(236, 118, 42),
+                    _ => senjin.color.TRANSPARENT,
+                }
+                if col.a > 0 {
+                    senjin.render2d.fill_rect(mut fb, ox + tx * cell, oy + tz * cell, cell, cell, col)
+                }
+            }
+            tx += 1
+        }
+        tz += 1
+    }
+
+    // Unopened chests (gold), enemies (red), boss (bright orange), hero (white/cyan)
+    for c in g.chests {
+        if !c.opened && g.map.is_explored(c.x.floor().to_i32(), c.z.floor().to_i32()) {
+            senjin.render2d.fill_rect(mut fb, ox + (c.x * cell.to_f32()).to_i32(), oy + (c.z * cell.to_f32()).to_i32(), 2, 2, senjin.color.GOLD)
+        }
+    }
+    for m in g.monsters {
+        if g.map.is_explored(m.pos.x.floor().to_i32(), m.pos.y.floor().to_i32()) {
+            let is_boss = m.kind is arpg.dungeon.MonsterKind.EmberKing
+            let c = if is_boss { senjin.color.rgb(255, 138, 42) } else { senjin.color.rgb(238, 62, 68) }
+            let sz = if is_boss { 3 } else { 2 }
+            senjin.render2d.fill_rect(mut fb, ox + (m.pos.x * cell.to_f32()).to_i32(), oy + (m.pos.y * cell.to_f32()).to_i32(), sz, sz, c)
+        }
+    }
+    let hx = ox + (g.hero_pos.x * cell.to_f32()).to_i32()
+    let hz = oy + (g.hero_pos.y * cell.to_f32()).to_i32()
+    senjin.render2d.fill_rect(mut fb, hx - 1, hz - 1, 3, 3, senjin.color.CYAN)
+}
+
+priv fn ArpgState.render_hud(g: ArpgState, mut fb: senjin.framebuffer.Framebuffer, fps: f32) {
+    let w = fb.width.to_i32()
+    let h = fb.height.to_i32()
+
+    // Top-left hero plaque (Level, Gold, Attack/Spell, Controls hint)
+    senjin.render2d.fill_rect(mut fb, 6, 6, 146, 30, senjin.color.rgba(12, 12, 20, 205))
+    senjin.render2d.draw_rect(mut fb, 6, 6, 146, 30, senjin.color.rgb(122, 108, 76))
+    senjin.font.draw_text(mut fb, 11, 10, "LV ${g.level}  GOLD ${g.gold}  KILLS ${g.kills}", 1, senjin.color.GOLD)
+    senjin.font.draw_text(
+        mut fb,
+        11,
+        20,
+        "ATK ${g.hero_atk.round().to_i32()}  SPL ${g.hero_spell.round().to_i32()}  ${fps.round().to_i32()}FPS",
+        1,
+        senjin.color.rgb(198, 206, 224),
+    )
+
+    // Top-center Diablo-style Target / Boss Nameplate
+    let bar_target: i32 = g.hovered_enemy
+    if bar_target < 0 {
+        // Show boss nameplate automatically when Ember King is aggroed
+        for i in 0..g.monsters.len() {
+            if g.monsters[i].kind is arpg.dungeon.MonsterKind.EmberKing && g.monsters[i].aggroed {
+                bar_target = i.to_i32()
+                break
+            }
+        }
+    }
+    if bar_target >= 0 && bar_target.to_u64() < g.monsters.len() {
+        let tm = g.monsters[bar_target.to_u64()]
+        let bw: i32 = if tm.kind is arpg.dungeon.MonsterKind.EmberKing { 170 } else { 126 }
+        let bx = (w - bw) / 2
+        let by: i32 = 8
+        senjin.render2d.fill_rect(mut fb, bx - 4, by - 2, bw + 8, 22, senjin.color.rgba(14, 10, 18, 220))
+        senjin.render2d.draw_rect(mut fb, bx - 4, by - 2, bw + 8, 22, senjin.color.rgb(186, 82, 68))
+        let name = monster_name(tm.kind)
+        let nw = senjin.font.measure_text_width(name, 1)
+        senjin.font.draw_text(mut fb, w / 2 - nw / 2, by + 1, name, 1, senjin.color.rgb(255, 222, 168))
+        let ratio = senjin.math.clamp_f32(tm.hp / tm.max_hp(), 0.0, 1.0)
+        senjin.render2d.fill_rect(mut fb, bx, by + 11, bw, 6, senjin.color.rgb(36, 16, 22))
+        senjin.render2d.fill_rect(mut fb, bx, by + 11, (bw.to_f32() * ratio).round().to_i32(), 6, senjin.color.rgb(218, 44, 54))
+    }
+
+    // Top-right Isometric Dungeon Minimap
+    g.render_minimap(mut fb)
+
+    // Bottom Diablo-style Action Bar Dock
+    let dock_w: i32 = 278
+    let dock_x = (w - dock_w) / 2
+    let dock_y = h - 42
+    senjin.render2d.fill_rect(mut fb, dock_x, dock_y, dock_w, 40, senjin.color.rgba(12, 12, 20, 225))
+    senjin.render2d.draw_rect(mut fb, dock_x, dock_y, dock_w, 40, senjin.color.rgb(126, 108, 72))
+
+    // Left Crimson HP Globe & Right Sapphire MP Globe
+    draw_resource_globe(
+        mut fb,
+        dock_x + 22,
+        h - 24,
+        20,
+        g.hero_hp / g.hero_max_hp,
+        senjin.color.rgb(238, 62, 74),
+        senjin.color.rgb(128, 16, 28),
+        g.hero_hp.round().to_i32(),
+        g.hero_max_hp.round().to_i32(),
+    )
+    draw_resource_globe(
+        mut fb,
+        dock_x + dock_w - 22,
+        h - 24,
+        20,
+        g.hero_mp / g.hero_max_mp,
+        senjin.color.rgb(66, 148, 246),
+        senjin.color.rgb(24, 52, 134),
+        g.hero_mp.round().to_i32(),
+        g.hero_max_mp.round().to_i32(),
+    )
+
+    // 6 Clickable Action Skill Slots
+    let bar_x = (w - 188) / 2
+    let bar_y = h - 36
+    draw_skill_slot(mut fb, bar_x + 0, bar_y, "LMB", "CLV", senjin.color.rgb(228, 198, 142), g.cleave_cd / 0.36, true, g.hovered_hud_slot == 0)
+    draw_skill_slot(mut fb, bar_x + 32, bar_y, "RMB", "FIR", senjin.color.rgb(255, 138, 42), g.lance_cd / 0.36, g.hero_mp >= 14.0, g.hovered_hud_slot == 1)
+    draw_skill_slot(mut fb, bar_x + 64, bar_y, "Q", "NOV", senjin.color.rgb(255, 92, 48), g.nova_cd / 2.6, g.hero_mp >= 22.0, g.hovered_hud_slot == 2)
+    draw_skill_slot(mut fb, bar_x + 96, bar_y, "E", "ICE", senjin.color.rgb(92, 218, 255), g.meteor_cd / 3.2, g.hero_mp >= 26.0, g.hovered_hud_slot == 3)
+    draw_skill_slot(mut fb, bar_x + 128, bar_y, "SPC", "DSH", senjin.color.rgb(156, 232, 255), g.dash_cd / 1.45, true, g.hovered_hud_slot == 4)
+    draw_skill_slot(mut fb, bar_x + 160, bar_y, "F:${g.potions}", "HP+", senjin.color.rgb(238, 56, 84), g.potion_cd / 0.85, g.potions > 0, g.hovered_hud_slot == 5)
+
+    // Thin Golden XP Bar along very bottom edge of the dock
+    let xp_ratio = senjin.math.clamp_f32(g.xp.to_f32() / g.xp_next.to_f32(), 0.0, 1.0)
+    senjin.render2d.fill_rect(mut fb, bar_x, h - 6, 188, 3, senjin.color.rgb(32, 28, 42))
+    senjin.render2d.fill_rect(mut fb, bar_x, h - 6, (188.0 * xp_ratio).round().to_i32(), 3, senjin.color.GOLD)
+
+    // Clickable Stat Upgrade Buttons above the skill bar whenever unspent points exist
+    if g.unspent_pts > 0 {
+        let ux = (w - 164) / 2
+        let uy = h - 56
+        let labels: Vec<str> = ["[1]+STR", "[2]+VIT", "[3]+INT"]
+        let ui: i32 = 0
+        while ui < 3 {
+            let bx = ux + ui * 56
+            let hov = g.hovered_hud_slot == 10 + ui
+            senjin.render2d.fill_rect(mut fb, bx, uy, 52, 15, if hov { senjin.color.rgb(98, 74, 34) } else { senjin.color.rgba(24, 20, 32, 225) })
+            senjin.render2d.draw_rect(mut fb, bx, uy, 52, 15, senjin.color.GOLD)
+            senjin.font.draw_text(mut fb, bx + 5, uy + 4, labels[ui.to_u64()], 1, senjin.color.rgb(255, 238, 152))
+            ui += 1
+        }
+    }
+
+    // Bottom-left compact controls reminder
+    senjin.font.draw_text(mut fb, 6, h - 18, "WASD/LMB MOVE", 1, senjin.color.rgba(166, 174, 194, 200))
+    senjin.font.draw_text(mut fb, 6, h - 9, "WHEEL ZOOM", 1, senjin.color.rgba(166, 174, 194, 200))
+
+    // Victory / Defeat overlay modal with clickable Play Again button
+    if !(g.phase is Phase.Playing) {
+        senjin.render2d.fill_rect(mut fb, 0, 0, w, h, senjin.color.rgba(8, 6, 14, 150))
+        let mw: i32 = 220
+        let mh: i32 = 96
+        let mx = (w - mw) / 2
+        let my = (h - mh) / 2 - 6
+        let is_win = g.phase is Phase.Victory
+        let accent = if is_win { senjin.color.GOLD } else { senjin.color.rgb(232, 62, 68) }
+        senjin.render2d.fill_rect(mut fb, mx, my, mw, mh, senjin.color.rgb(20, 18, 30))
+        senjin.render2d.draw_rect(mut fb, mx, my, mw, mh, accent)
+
+        let title = if is_win { "EMBER KING VANQUISHED!" } else { "YOU HAVE FALLEN" }
+        let tw = senjin.font.measure_text_width(title, 1)
+        senjin.font.draw_text(mut fb, w / 2 - tw / 2, my + 14, title, 1, accent)
+
+        let stats = "LV ${g.level}   KILLS ${g.kills}   GOLD ${g.gold}"
+        let sw = senjin.font.measure_text_width(stats, 1)
+        senjin.font.draw_text(mut fb, w / 2 - sw / 2, my + 32, stats, 1, senjin.color.WHITE)
+
+        let bx = w / 2 - 58
+        let by = h / 2 + 28
+        let hov = g.mouse_x >= bx && g.mouse_x < bx + 116 && g.mouse_y >= by && g.mouse_y < by + 20
+        senjin.render2d.fill_rect(mut fb, bx, by, 116, 20, if hov { senjin.color.rgb(92, 72, 36) } else { senjin.color.rgb(42, 36, 56) })
+        senjin.render2d.draw_rect(mut fb, bx, by, 116, 20, accent)
+        let btxt = "PLAY AGAIN [R]"
+        let bw = senjin.font.measure_text_width(btxt, 1)
+        senjin.font.draw_text(mut fb, w / 2 - bw / 2, by + 6, btxt, 1, senjin.color.WHITE)
+    }
+}
+
+pub fn ArpgState.render(g: ArpgState, mut fb: senjin.framebuffer.Framebuffer, fps: f32) {
+    let env = g.build_lighting()
+
+    // 1. Isometric Textured & Bilinearly-Lit Dungeon Floor
+    senjin.iso.render_iso_floor(mut fb, g.camera, g.map, env, g.time)
+
+    // 2. Ground Decals: Hover Tile Highlight, Click-to-Move Ping, Target Rings, Boss Telegraphs, Slashes
+    if g.hovered_hud_slot < 0 && g.mouse_y < fb.height.to_i32() - 44 {
+        let ht = g.map.get_tile(g.hover_tile.x, g.hover_tile.y)
+        if ht != senjin.iso.TILE_VOID && ht != senjin.iso.TILE_WALL && ht != senjin.iso.TILE_PILLAR {
+            let hh = g.map.get_height(g.hover_tile.x, g.hover_tile.y)
+            let hcol = if g.map.is_solid(g.hover_tile.x, g.hover_tile.y) {
+                senjin.color.rgba(232, 78, 78, 120)
+            } else {
+                senjin.color.rgba(244, 212, 118, 130)
+            }
+            senjin.iso.draw_iso_tile_outline(mut fb, g.camera, g.hover_tile.x, g.hover_tile.y, hh + 0.02, hcol)
+        }
+    }
+
+    if g.move_ping.timer > 0.0 {
+        let t = g.move_ping.timer / 0.45
+        let elev = g.map.get_height(g.move_ping.x.floor().to_i32(), g.move_ping.z.floor().to_i32())
+        senjin.iso.draw_iso_ring(
+            mut fb,
+            g.camera,
+            g.move_ping.x,
+            elev + 0.03,
+            g.move_ping.z,
+            0.18 + (1.0 - t) * 0.48,
+            16,
+            senjin.color.rgba(255, 224, 112, (t * 230.0).to_u8()),
+        )
+    }
+
+    // Active AoE rings & Boss Ember Slam Telegraphs
+    for m in g.monsters {
+        if m.telegraph_t > 0.0 {
+            let prog = 1.0 - (m.telegraph_t / 0.95)
+            let elev = g.map.get_height(m.telegraph_x.floor().to_i32(), m.telegraph_z.floor().to_i32())
+            senjin.iso.fill_iso_circle(mut fb, g.camera, m.telegraph_x, elev + 0.02, m.telegraph_z, 2.6, senjin.color.rgba(236, 48, 38, 74))
+            senjin.iso.fill_iso_circle(mut fb, g.camera, m.telegraph_x, elev + 0.03, m.telegraph_z, 2.6 * prog, senjin.color.rgba(255, 118, 42, 108))
+            senjin.iso.draw_iso_ring(mut fb, g.camera, m.telegraph_x, elev + 0.04, m.telegraph_z, 2.6, 22, senjin.color.rgb(255, 108, 62))
+        }
+    }
+
+    for r in g.rings {
+        let elev = g.map.get_height(r.x.floor().to_i32(), r.z.floor().to_i32())
+        let a = ((r.timer / r.max_timer) * 230.0).to_u8()
+        senjin.iso.draw_iso_ring(mut fb, g.camera, r.x, elev + 0.04, r.z, r.radius, 22, r.color.with_alpha(a))
+        senjin.iso.draw_iso_ring(mut fb, g.camera, r.x, elev + 0.04, r.z, r.radius * 0.85, 18, senjin.color.WHITE.with_alpha(a / 2))
+    }
+
+    // Hovered Enemy Target Ring
+    if g.hovered_enemy >= 0 && g.hovered_enemy.to_u64() < g.monsters.len() {
+        let hm = g.monsters[g.hovered_enemy.to_u64()]
+        let elev = g.map.get_height(hm.pos.x.floor().to_i32(), hm.pos.y.floor().to_i32())
+        let pulse = hm.radius() + 0.16 + 0.04 * (g.time * 8.0).sin()
+        senjin.iso.draw_iso_ring(mut fb, g.camera, hm.pos.x, elev + 0.03, hm.pos.y, pulse, 18, senjin.color.rgb(255, 76, 76))
+    }
+
+    // Sweeping Iron Cleave Melee Slash Arcs
+    for s in g.slashes {
+        let elev = g.map.get_height(s.x.floor().to_i32(), s.z.floor().to_i32())
+        let a = ((s.timer / s.max_timer) * 190.0).to_u8()
+        let outer_c = if s.combo == 0 {
+            senjin.color.rgba(255, 168, 56, a)
+        } else {
+            senjin.color.rgba(196, 228, 255, a)
+        }
+        senjin.iso.draw_iso_slash_arc(
+            mut fb,
+            g.camera,
+            s.x,
+            elev + 0.25,
+            s.z,
+            s.angle,
+            s.half_arc,
+            s.radius * 0.42,
+            s.radius,
+            outer_c,
+            senjin.color.rgba(255, 252, 232, a),
+        )
+    }
+
+    // 3. Collect All Isometric Sprite Billboards (Hero, Monsters, Braziers, Chests, Urns, Loot, Projectiles)
+    let items: Vec<senjin.iso.IsoSpriteItem> = []
+
+    // Hero
+    let h_bob = if g.has_move_target || g.dash_t > 0.0 { (g.hero_walk_phase.sin().abs()) * 0.1 } else { (g.time * 2.4).sin() * 0.02 }
+    items.push(senjin.iso.IsoSpriteItem {
+        pos: senjin.math.Vec3.new(g.hero_pos.x, g.hero_elev() + h_bob, g.hero_pos.y)
+        sprite_id: arpg.sprites.SP_HERO
+        world_w: 1.05
+        world_h: 1.15
+        flip_x: g.hero_facing_left
+        flash_t: g.hero_flash_t * 3.5
+        fullbright: false
+        shadow_radius: 0.42
+        hp_ratio: -1.0
+        opacity: if g.dash_t > 0.0 { 165 } else { 255 }
+        depth_bias: 0.02
+    })
+
+    // Braziers
+    for b in g.braziers {
+        let elev = g.map.get_height(b.x.floor().to_i32(), b.z.floor().to_i32())
+        items.push(senjin.iso.IsoSpriteItem {
+            pos: senjin.math.Vec3.new(b.x, elev, b.z)
+            sprite_id: arpg.sprites.SP_BRAZIER
+            world_w: 0.68
+            world_h: 0.96
+            fullbright: true
+            shadow_radius: 0.30
+        })
+    }
+
+    // Chests
+    for ci in 0..g.chests.len() {
+        let c = g.chests[ci]
+        let elev = g.map.get_height(c.x.floor().to_i32(), c.z.floor().to_i32())
+        items.push(senjin.iso.IsoSpriteItem {
+            pos: senjin.math.Vec3.new(c.x, elev, c.z)
+            sprite_id: if c.opened { arpg.sprites.SP_CHEST_OPEN } else { arpg.sprites.SP_CHEST_CLOSED }
+            world_w: 0.86
+            world_h: 0.72
+            flash_t: if g.hovered_chest == ci.to_i32() { 0.25 } else { 0.0 }
+            shadow_radius: 0.38
+        })
+    }
+
+    // Destructible Urns
+    for u in g.urns {
+        if !u.alive { continue }
+        let elev = g.map.get_height(u.x.floor().to_i32(), u.z.floor().to_i32())
+        items.push(senjin.iso.IsoSpriteItem {
+            pos: senjin.math.Vec3.new(u.x, elev, u.z)
+            sprite_id: arpg.sprites.SP_URN
+            world_w: 0.56
+            world_h: 0.62
+            shadow_radius: 0.24
+        })
+    }
+
+    // Loot Drops
+    for li in 0..g.loot.len() {
+        let l = g.loot[li]
+        let elev = g.map.get_height(l.pos.x.floor().to_i32(), l.pos.y.floor().to_i32())
+        let bob = (l.phase.sin() * 0.08 + 0.08)
+        let sp_id = match l.kind {
+            LootKind.Gold => arpg.sprites.SP_GOLD,
+            LootKind.Potion => arpg.sprites.SP_POTION,
+            LootKind.RelicBlade => arpg.sprites.SP_LOOT_SWORD,
+            LootKind.ArcaneRing => arpg.sprites.SP_LOOT_RING,
+        }
+        items.push(senjin.iso.IsoSpriteItem {
+            pos: senjin.math.Vec3.new(l.pos.x, elev + l.elev + bob, l.pos.y)
+            sprite_id: sp_id
+            world_w: 0.56
+            world_h: 0.56
+            flash_t: if g.hovered_loot == li.to_i32() { 0.35 } else { 0.0 }
+            fullbright: true
+            shadow_radius: 0.22
+        })
+    }
+
+    // Monsters & Boss
+    for mi in 0..g.monsters.len() {
+        let m = g.monsters[mi]
+        let elev = g.map.get_height(m.pos.x.floor().to_i32(), m.pos.y.floor().to_i32())
+        let bob = match m.kind {
+            arpg.dungeon.MonsterKind.Wraith => 0.28 + (m.anim_phase.sin() * 0.12),
+            _ => (m.anim_phase.sin().abs()) * 0.07,
+        }
+        let sp_id = match m.kind {
+            arpg.dungeon.MonsterKind.Skeleton => arpg.sprites.SP_SKELETON,
+            arpg.dungeon.MonsterKind.Cultist => arpg.sprites.SP_CULTIST,
+            arpg.dungeon.MonsterKind.Wraith => arpg.sprites.SP_WRAITH,
+            arpg.dungeon.MonsterKind.EmberKing => arpg.sprites.SP_BOSS,
+        }
+        let is_boss = m.kind is arpg.dungeon.MonsterKind.EmberKing
+        let sz_w: f32 = if is_boss { 1.55 } else { 0.96 }
+        let sz_h: f32 = if is_boss { 1.75 } else { 1.06 }
+        items.push(senjin.iso.IsoSpriteItem {
+            pos: senjin.math.Vec3.new(m.pos.x, elev + bob, m.pos.y)
+            sprite_id: sp_id
+            world_w: sz_w
+            world_h: sz_h
+            flip_x: m.facing_left
+            flash_t: senjin.math.clamp_f32(m.flash_t * 3.5, 0.0, 0.62)
+            fullbright: m.kind is arpg.dungeon.MonsterKind.Wraith
+            shadow_radius: if is_boss { 0.65 } else { 0.36 }
+            hp_ratio: if is_boss { -1.0 } else { m.hp / m.max_hp() }
+        })
+    }
+
+    // Projectiles
+    for p in g.projectiles {
+        let elev = g.map.get_height(p.pos.x.floor().to_i32(), p.pos.y.floor().to_i32())
+        items.push(senjin.iso.IsoSpriteItem {
+            pos: senjin.math.Vec3.new(p.pos.x, elev + 0.52, p.pos.y)
+            sprite_id: if p.from_player { arpg.sprites.SP_FIREBOLT } else { arpg.sprites.SP_DARKBOLT }
+            world_w: 0.46
+            world_h: 0.46
+            fullbright: true
+            shadow_radius: 0.16
+        })
+    }
+
+    // Unified depth-sorted pass: extruded walls/pillars + sprites + foreground wall cutaway around hero
+    senjin.iso.render_iso_solids_and_sprites(
+        mut fb,
+        g.camera,
+        g.map,
+        items,
+        g.sprites,
+        env,
+        g.hero_pos.x,
+        g.hero_pos.y,
+    )
+
+    // 4. 3D Particles & Floating Damage Numbers
+    senjin.iso.render_iso_particles(mut fb, g.camera, g.particles)
+
+    // 5. Additive Torchlight & Spell Bloom Halos
+    for b in g.braziers {
+        let dx = b.x - g.camera.target_x
+        let dz = b.z - g.camera.target_z
+        if dx * dx + dz * dz < 144.0 {
+            let elev = g.map.get_height(b.x.floor().to_i32(), b.z.floor().to_i32())
+            let scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(b.x, elev + 0.85, b.z), fb.width, fb.height)
+            let rad = (22.0 * g.camera.zoom).round().to_i32()
+            let glow_c = if b.blue_flame { senjin.color.rgb(86, 198, 255) } else { senjin.color.rgb(255, 164, 62) }
+            senjin.postfx.draw_additive_glow(mut fb, scr.x, scr.y, rad, glow_c, 0.36)
+        }
+    }
+    for p in g.projectiles {
+        let elev = g.map.get_height(p.pos.x.floor().to_i32(), p.pos.y.floor().to_i32())
+        let scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(p.pos.x, elev + 0.65, p.pos.y), fb.width, fb.height)
+        let glow_c = if p.from_player { senjin.color.rgb(255, 148, 48) } else { senjin.color.rgb(194, 78, 252) }
+        senjin.postfx.draw_additive_glow(mut fb, scr.x, scr.y, (14.0 * g.camera.zoom).round().to_i32(), glow_c, 0.45)
+    }
+
+    // Subtle dungeon vignette
+    senjin.postfx.apply_vignette(mut fb, 0.34)
+
+    // 6. Floating Loot / Chest Tooltip when hovering with mouse
+    if g.hovered_chest >= 0 && g.hovered_chest.to_u64() < g.chests.len() {
+        let c = g.chests[g.hovered_chest.to_u64()]
+        let scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(c.x, 0.9, c.z), fb.width, fb.height)
+        let lbl = "OPEN CHEST"
+        let tw = senjin.font.measure_text_width(lbl, 1)
+        senjin.render2d.fill_rect(mut fb, scr.x - tw / 2 - 3, scr.y - 10, tw + 6, 11, senjin.color.rgba(14, 12, 22, 225))
+        senjin.render2d.draw_rect(mut fb, scr.x - tw / 2 - 3, scr.y - 10, tw + 6, 11, senjin.color.GOLD)
+        senjin.font.draw_text(mut fb, scr.x - tw / 2, scr.y - 8, lbl, 1, senjin.color.GOLD)
+    } else if g.hovered_loot >= 0 && g.hovered_loot.to_u64() < g.loot.len() {
+        let l = g.loot[g.hovered_loot.to_u64()]
+        let scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(l.pos.x, 0.7, l.pos.y), fb.width, fb.height)
+        let lbl = match l.kind {
+            LootKind.Gold => "${l.amount} GOLD",
+            LootKind.Potion => "CRIMSON FLASK",
+            LootKind.RelicBlade => "RELIC BLADE (+6 ATK)",
+            LootKind.ArcaneRing => "ARCANE SIGNET (+6 SPL)",
+        }
+        let tw = senjin.font.measure_text_width(lbl, 1)
+        senjin.render2d.fill_rect(mut fb, scr.x - tw / 2 - 3, scr.y - 10, tw + 6, 11, senjin.color.rgba(14, 12, 22, 225))
+        senjin.render2d.draw_rect(mut fb, scr.x - tw / 2 - 3, scr.y - 10, tw + 6, 11, senjin.color.GOLD)
+        senjin.font.draw_text(mut fb, scr.x - tw / 2, scr.y - 8, lbl, 1, senjin.color.WHITE)
+    }
+
+    // 7. Classic ARPG HUD
+    g.render_hud(mut fb, fps)
+
+    // 8. Context-Sensitive Pixel-Art Mouse Cursor
+    let cur_sp = if g.hovered_enemy >= 0 {
+        arpg.sprites.SP_CURSOR_SWORD
+    } else if g.hovered_chest >= 0 || g.hovered_loot >= 0 {
+        arpg.sprites.SP_CURSOR_LOOT
+    } else {
+        arpg.sprites.SP_CURSOR_ARROW
+    }
+    senjin.render2d.blit_sprite(mut fb, g.sprites[cur_sp.to_u64()], g.mouse_x, g.mouse_y, 1)
+}

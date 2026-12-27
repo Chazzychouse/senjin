@@ -1,0 +1,82 @@
+namespace senjin.color
+
+/// RGBA8 color value; packs into ARGB8888 (`0xAARRGGBB`) for the framebuffer.
+@derive(Copy, Eq, Show)
+pub struct Color {
+    pub r: u8 = 0
+    pub g: u8 = 0
+    pub b: u8 = 0
+    pub a: u8 = 255
+}
+
+pub const BLACK: Color = Color { r: 0, g: 0, b: 0, a: 255 }
+pub const WHITE: Color = Color { r: 255, g: 255, b: 255, a: 255 }
+pub const RED: Color = Color { r: 224, g: 64, b: 64, a: 255 }
+pub const GREEN: Color = Color { r: 72, g: 204, b: 112, a: 255 }
+pub const BLUE: Color = Color { r: 72, g: 136, b: 232, a: 255 }
+pub const GOLD: Color = Color { r: 245, g: 196, b: 64, a: 255 }
+pub const CYAN: Color = Color { r: 64, g: 214, b: 224, a: 255 }
+pub const SLATE: Color = Color { r: 38, g: 44, b: 58, a: 255 }
+pub const TRANSPARENT: Color = Color { r: 0, g: 0, b: 0, a: 0 }
+
+pub fn rgb(r: u8, g: u8, b: u8) -> Color {
+    Color { r, g, b, a: 255 }
+}
+
+pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
+    Color { r, g, b, a }
+}
+
+pub fn Color.to_argb(c: Color) -> u32 {
+    (c.a.to_u32() << 24) | (c.r.to_u32() << 16) | (c.g.to_u32() << 8) | c.b.to_u32()
+}
+
+pub fn from_argb(argb: u32) -> Color {
+    Color {
+        a: ((argb >> 24) & 0xFF).to_u8()
+        r: ((argb >> 16) & 0xFF).to_u8()
+        g: ((argb >> 8) & 0xFF).to_u8()
+        b: (argb & 0xFF).to_u8()
+    }
+}
+
+pub fn Color.with_alpha(c: Color, a: u8) -> Color {
+    Color { r: c.r, g: c.g, b: c.b, a }
+}
+
+pub fn Color.scale_rgb(c: Color, factor: f32) -> Color {
+    let f = senjin.math.clamp_f32(factor, 0.0, 2.0)
+    let r = senjin.math.clamp_f32(c.r.to_f32() * f, 0.0, 255.0).to_u8()
+    let g = senjin.math.clamp_f32(c.g.to_f32() * f, 0.0, 255.0).to_u8()
+    let b = senjin.math.clamp_f32(c.b.to_f32() * f, 0.0, 255.0).to_u8()
+    Color { r, g, b, a: c.a }
+}
+
+pub fn lerp(a: Color, b: Color, t: f32) -> Color {
+    let u = senjin.math.clamp_f32(t, 0.0, 1.0)
+    Color {
+        r: std.f32.lerp(a.r.to_f32(), b.r.to_f32(), u).to_u8()
+        g: std.f32.lerp(a.g.to_f32(), b.g.to_f32(), u).to_u8()
+        b: std.f32.lerp(a.b.to_f32(), b.b.to_f32(), u).to_u8()
+        a: std.f32.lerp(a.a.to_f32(), b.a.to_f32(), u).to_u8()
+    }
+}
+
+/// Alpha-blends `src` over an opaque packed ARGB8888 destination pixel.
+pub fn blend_argb(dst: u32, src: Color) -> u32 {
+    if src.a == 255 {
+        return src.to_argb()
+    }
+    if src.a == 0 {
+        return dst
+    }
+    let sa = src.a.to_u32()
+    let inv = 255u32 - sa
+    let dr = (dst >> 16) & 0xFF
+    let dg = (dst >> 8) & 0xFF
+    let db = dst & 0xFF
+    let r = (src.r.to_u32() * sa + dr * inv) / 255
+    let g = (src.g.to_u32() * sa + dg * inv) / 255
+    let b = (src.b.to_u32() * sa + db * inv) / 255
+    0xFF000000u32 | (r << 16) | (g << 8) | b
+}

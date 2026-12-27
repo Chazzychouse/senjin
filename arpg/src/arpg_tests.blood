@@ -1,0 +1,70 @@
+namespace arpg.tests
+
+test "arpg supports both wasd and mouse click-to-move navigation" {
+    let g = arpg.game.ArpgState.new(480, 270)
+    let input = senjin.input.InputState.new()
+    let start = g.hero_pos
+
+    // Move right via WASD (D key)
+    let i: u32 = 0
+    while i < 20 {
+        input.advance(senjin.input.KEY_D, 240, 135, 0, false)
+        g.update(input, 1.0 / 60.0)
+        i += 1
+    }
+    let after_wasd = g.hero_pos
+    assert after_wasd.dist(start) > 0.5
+
+    // Click to move toward an open floor spot in the atrium
+    let target_world = senjin.math.Vec2.new(6.5, 8.5)
+    let scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(target_world.x, 0.0, target_world.y), 480, 270)
+    input.advance(0, scr.x, scr.y, senjin.input.MOUSE_LEFT, false)
+    g.update(input, 1.0 / 60.0)
+    assert g.has_move_target
+
+    let j: u32 = 0
+    while j < 45 {
+        input.advance(0, scr.x, scr.y, 0, false)
+        g.update(input, 1.0 / 60.0)
+        j += 1
+    }
+    assert g.hero_pos.dist(target_world) < after_wasd.dist(target_world)
+}
+
+test "arpg mouse-aimed skills cleave, firebolt, and frost call damage enemies" {
+    let g = arpg.game.ArpgState.new(480, 270)
+    let input = senjin.input.InputState.new()
+    assert !g.monsters.is_empty()
+
+    // Move hero next to the first skeleton and aim mouse directly at it
+    let target_m = g.monsters[0]
+    let initial_hp = target_m.hp
+    g.hero_pos = senjin.math.Vec2.new(target_m.pos.x - 1.2, target_m.pos.y)
+    g.camera.target_x = g.hero_pos.x
+    g.camera.target_z = g.hero_pos.y
+
+    let m_scr = g.camera.world_to_screen_i(senjin.math.Vec3.new(target_m.pos.x, 0.55, target_m.pos.y), 480, 270)
+    input.advance(0, m_scr.x, m_scr.y, senjin.input.MOUSE_LEFT, false)
+    g.update(input, 1.0 / 60.0)
+    assert g.hovered_enemy == 0
+    assert g.monsters[0].hp < initial_hp
+
+    // Fire RMB Ember Lance & E Frost Call at cursor
+    let hp_after_cleave = g.monsters[0].hp
+    input.advance(senjin.input.KEY_E, m_scr.x, m_scr.y, senjin.input.MOUSE_RIGHT, false)
+    g.update(input, 1.0 / 60.0)
+    assert g.monsters.is_empty() || g.monsters[0].hp < hp_after_cleave || g.kills > 0
+}
+
+test "arpg mouse wheel zooms camera and renders isometric frame cleanly" {
+    let g = arpg.game.ArpgState.new(240, 135)
+    let input = senjin.input.InputState.new()
+    let z0 = g.camera.target_zoom
+    input.advance_with_wheel(0, 120, 68, 0, 2, false)
+    g.update(input, 1.0 / 60.0)
+    assert g.camera.target_zoom > z0
+
+    let fb = senjin.framebuffer.Framebuffer.new(240, 135)
+    g.render(mut fb, 60.0)
+    assert fb.get_pixel_argb(120, 68) != 0xFF000000u32
+}

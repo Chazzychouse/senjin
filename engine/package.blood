@@ -1,0 +1,5 @@
+Package {
+    name: "senjin"
+    version: "0.1.0"
+    caps: []
+}
