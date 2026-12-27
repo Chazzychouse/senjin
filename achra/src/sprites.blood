@@ -1,0 +1,680 @@
+namespace achra.sprites
+
+// Hero / Summon / Enemy / Prop sprite IDs
+pub const SP_HERO_REAVER: u32 = 0
+pub const SP_HERO_ASHBORN: u32 = 1
+pub const SP_HERO_MONOLITH: u32 = 2
+pub const SP_HERO_NECRO: u32 = 3
+pub const SP_SUMMON_THRALL: u32 = 4
+pub const SP_SUMMON_WISP: u32 = 5
+pub const SP_ENEMY_GHOUL: u32 = 6
+pub const SP_ENEMY_ARCHER: u32 = 7
+pub const SP_ENEMY_ZEALOT: u32 = 8
+pub const SP_ENEMY_CONSTRUCT: u32 = 9
+pub const SP_ENEMY_PYROMANCER: u32 = 10
+pub const SP_ENEMY_HORROR: u32 = 11
+pub const SP_ENEMY_HEXPRIEST: u32 = 12
+pub const SP_ENEMY_JUGGERNAUT: u32 = 13
+pub const SP_BOSS_MALAKAR: u32 = 14
+pub const SP_PROP_RIFT: u32 = 15
+pub const SP_PROP_TORCH: u32 = 16
+pub const SP_PROP_RELIC: u32 = 17
+pub const SP_CURSOR_GAUNTLET: u32 = 18
+pub const SP_CURSOR_TARGET: u32 = 19
+
+priv fn decode_art(rows: [str], palette: u8 -> senjin.color.Color) -> senjin.render2d.Sprite {
+    let h = rows.len().to_u32()
+    let w: u32 = if rows.len() > 0 { rows[0].len().to_u32() } else { 0 }
+    let sp = senjin.render2d.Sprite.new(w, h)
+    let y: u32 = 0
+    while y < h {
+        let line = rows[y.to_u64()]
+        let x: u32 = 0
+        while x < w && x.to_u64() < line.len() {
+            let ch = line.byte(x.to_u64())
+            if ch != '.' {
+                sp.set_pixel(x, y, palette(ch))
+            }
+            x += 1
+        }
+        y += 1
+    }
+    sp
+}
+
+// 16x16 PoE2 Dark-Gothic Hero Sprites (one distinct silhouette per Bloodline!)
+priv fn make_hero_reaver() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "....oo....oo....",
+        "....oAo..oAo....",
+        "....oAAooAAo....",
+        "....oAAAAAAo....",
+        "....oAKRRKAo..w.",
+        ".....oAAAAo..ww.",
+        "..ooorRRRRroo.w.",
+        ".orRRgGGGGgRrow.",
+        ".oRRAgGGGGgARgy.",
+        ".oRRAAAAAAAAARo.",
+        "..oADDDDDDDDAo..",
+        "..oAADDDDDDAAo..",
+        "...oAAo..oAAo...",
+        "...oDDo..oDDo...",
+        "..ooAAo..oAAoo..",
+        "..oooo....oooo..",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(12, 10, 16),
+            'A' => senjin.color.rgb(156, 162, 178),
+            'D' => senjin.color.rgb(74, 78, 94),
+            'R' => senjin.color.rgb(176, 32, 46),
+            'r' => senjin.color.rgb(112, 18, 28),
+            'G' => senjin.color.rgb(208, 168, 76),
+            'g' => senjin.color.rgb(142, 108, 44),
+            'K' => senjin.color.rgb(24, 16, 22),
+            'w' => senjin.color.rgb(228, 236, 246),
+            'y' => senjin.color.rgb(218, 164, 58),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_hero_ashborn() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        ".....o.oo.o.....",
+        "....oGoGGoGo....",
+        "....oGGGGGGoo...",
+        "....oKFFFFKGo...",
+        "....oKYYYYKGo.f.",
+        ".....oKKKKoo.fYf",
+        "..oooGGGGGGoo.f.",
+        ".oGDDGFFFFGDDgo.",
+        ".oGDGGYYYYGGDgo.",
+        ".oGDDGFFFFGDDGo.",
+        "..oDDDDDDDDDDo..",
+        "..oDGDDDDDDGDo..",
+        "...oDDooooDDo...",
+        "...oDDo..oDDo...",
+        "...oGGo..oGGo...",
+        "...ooo....ooo...",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(14, 10, 16),
+            'G' => senjin.color.rgb(214, 168, 66),
+            'g' => senjin.color.rgb(144, 106, 40),
+            'D' => senjin.color.rgb(58, 46, 56),
+            'K' => senjin.color.rgb(22, 16, 24),
+            'F' => senjin.color.rgb(238, 102, 34),
+            'f' => senjin.color.rgb(248, 134, 42),
+            'Y' => senjin.color.rgb(255, 224, 96),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_hero_monolith() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "....oooooooo....",
+        "...oSSSSSSSSo...",
+        "...oSSGGGGSSo...",
+        "...oSKWSSWKSo...",
+        "..ooSSSSSSSSoo..",
+        ".oGGGSSSSSSGGGo.",
+        "oGSSSGGGGGGSSSG.",
+        "oGSSSGGGGGGSSSG.",
+        "oGSSDSSGGSSDSSG.",
+        "oGSSDDDDDDDDSSG.",
+        ".oSSDDDDDDDDSSo.",
+        "..oSSDDDDDDSSo..",
+        "..oSSSo..oSSSo..",
+        "..oDDDo..oDDDo..",
+        ".ooGGGo..oGGGoo.",
+        ".ooooo....ooooo.",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(14, 14, 20),
+            'S' => senjin.color.rgb(146, 152, 166),
+            'D' => senjin.color.rgb(78, 84, 98),
+            'G' => senjin.color.rgb(216, 178, 82),
+            'K' => senjin.color.rgb(24, 22, 32),
+            'W' => senjin.color.rgb(238, 246, 255),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_hero_necro() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        ".....oooooo.....",
+        "....oDDDDDDo....",
+        "...oDDGGGGDDo.e.",
+        "...oDKJKKJKDoeeE",
+        "...oDKKKKKKDo.e.",
+        "....oDGGGGDo.oT.",
+        "..oooDDDDDDoooT.",
+        ".oDDgDBBBBDDgoT.",
+        ".oDDgDBJJBDDgoT.",
+        ".oDDDDBBBBDDDoT.",
+        "..oDDDDDDDDDo...",
+        "..oDDgDDDDgDo...",
+        "..oDDgDDDDgDo...",
+        "..oDDDDDDDDDo...",
+        "...ooDDooDDo....",
+        "....ooooooo.....",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(10, 12, 16),
+            'D' => senjin.color.rgb(42, 48, 56),
+            'G' => senjin.color.rgb(198, 188, 162),
+            'g' => senjin.color.rgb(122, 114, 98),
+            'B' => senjin.color.rgb(224, 218, 198),
+            'K' => senjin.color.rgb(16, 18, 24),
+            'J' => senjin.color.rgb(86, 238, 146),
+            'e' => senjin.color.rgb(58, 198, 116),
+            'E' => senjin.color.rgb(184, 255, 206),
+            'T' => senjin.color.rgb(108, 84, 62),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_summon_thrall() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "....oooooo....",
+        "...oBBBBBBoo..",
+        "...oBJBBJBoo..",
+        "...oBBBBBBoo..",
+        "....oBoBoBo.s.",
+        "..ooDDDDDDoo..",
+        ".oDDBoBoBoDDs.",
+        ".oD.oBBBBBo.s.",
+        "....oDDDDDo...",
+        "....oBo.oBo...",
+        "....oBo.oBo...",
+        "...oDDo.oDDo..",
+        "...ooo...ooo..",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(14, 18, 22),
+            'B' => senjin.color.rgb(218, 224, 208),
+            'D' => senjin.color.rgb(78, 92, 92),
+            'J' => senjin.color.rgb(92, 248, 152),
+            's' => senjin.color.rgb(164, 238, 198),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_summon_wisp() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "....oooo....",
+        "..ooCCCCoo..",
+        ".oCCWWWWCCo.",
+        ".oCWKWWKWCo.",
+        "oCCWWWWWWCCo",
+        "oCCWWWWWWCCo",
+        ".oBBCCCCBBo.",
+        "..oBBCCBBo..",
+        "...oB..Bo...",
+        "....o..o....",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(18, 38, 62),
+            'B' => senjin.color.rgb(66, 148, 232),
+            'C' => senjin.color.rgb(132, 226, 255),
+            'W' => senjin.color.rgb(236, 252, 255),
+            'K' => senjin.color.rgb(24, 34, 58),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_enemy_ghoul() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "....oooooo....",
+        "...oSSSSSSo...",
+        "..oSSKRRKSSo..",
+        "..oSSSSSSSSo..",
+        "...oSBBBBSo...",
+        "..ooDDDDDDoo..",
+        ".oSDDBBBBDDSo.",
+        ".oSSoDDDDooSS.",
+        ".oS.oDDDDoo.S.",
+        "....oDDoDDo...",
+        "...oSSo.oSSo..",
+        "...oDDo.oDDo..",
+        "...ooo...ooo..",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(16, 14, 20),
+            'S' => senjin.color.rgb(162, 152, 138),
+            'B' => senjin.color.rgb(214, 198, 178),
+            'D' => senjin.color.rgb(86, 68, 68),
+            'R' => senjin.color.rgb(232, 48, 56),
+            'K' => senjin.color.rgb(24, 14, 18),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_enemy_archer() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "....oooooo....",
+        "...oDDDDDDo.b.",
+        "...oDKRRKDo.b.",
+        "...oDBBBBDo.b.",
+        "..ooDDDDDDobw.",
+        ".oDDgBBBBgDbw.",
+        ".oDDgBBBBgDbw.",
+        "..oDDDDDDDo.b.",
+        "...oDDoDDo..b.",
+        "...oBBoBBo....",
+        "...oDDoDDo....",
+        "...ooo.ooo....",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(16, 14, 22),
+            'D' => senjin.color.rgb(68, 54, 62),
+            'g' => senjin.color.rgb(138, 114, 72),
+            'B' => senjin.color.rgb(222, 214, 196),
+            'K' => senjin.color.rgb(22, 14, 20),
+            'R' => senjin.color.rgb(242, 68, 54),
+            'b' => senjin.color.rgb(148, 98, 58),
+            'w' => senjin.color.rgb(226, 228, 236),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_enemy_zealot() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        ".....oooo.....",
+        "....oRRRRo....",
+        "...oRRrrRRo.w.",
+        "...oRKKKKRo.w.",
+        "...oRKYYKRo.w.",
+        "..ooRRRRRRoo..",
+        ".oRRgRRRRgRRw.",
+        ".oRRgRRRRgRRo.",
+        ".oRrrRRRRrrRo.",
+        "..oRRRRRRRRo..",
+        "..oRrrRRrrRo..",
+        "..oRRRo.oRRo..",
+        "..oooo...ooo..",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(18, 10, 14),
+            'R' => senjin.color.rgb(174, 34, 48),
+            'r' => senjin.color.rgb(112, 20, 32),
+            'g' => senjin.color.rgb(208, 166, 68),
+            'K' => senjin.color.rgb(22, 12, 18),
+            'Y' => senjin.color.rgb(255, 212, 82),
+            'w' => senjin.color.rgb(228, 232, 240),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_enemy_construct() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "...oooooooo...",
+        "..oGGSSSSGGo..",
+        "..oGSFFFFSGo..",
+        "..oGSFYYFSGo..",
+        ".ooSSSSSSSSoo.",
+        "oGGSSFFFFSSGGo",
+        "oGSSSYYYYSSSGo",
+        "oGSSSFFFFSSSGo",
+        "oGSDDDDDDDDSGo",
+        ".oSSDDDDDDSSo.",
+        "..oSSo..oSSo..",
+        "..oGGo..oGGo..",
+        "..ooo....ooo..",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(16, 12, 18),
+            'S' => senjin.color.rgb(92, 82, 92),
+            'D' => senjin.color.rgb(54, 48, 58),
+            'G' => senjin.color.rgb(194, 152, 62),
+            'F' => senjin.color.rgb(242, 98, 34),
+            'Y' => senjin.color.rgb(255, 218, 86),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_enemy_pyromancer() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        ".....o..o.....",
+        "....oFYYFo....",
+        "...oODFFDOo...",
+        "...oOKYYKOo.f.",
+        "...oOFFFFOoFYF",
+        "..ooDDDDDDooF.",
+        ".oDDFYYYYFDDT.",
+        ".oDDFFFFFFDDT.",
+        "..oDDFFFFDDo..",
+        "..oDDDDDDDDo..",
+        "..oDDo..oDDo..",
+        "..ooo....ooo..",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(20, 10, 14),
+            'O' => senjin.color.rgb(138, 42, 34),
+            'D' => senjin.color.rgb(58, 34, 42),
+            'K' => senjin.color.rgb(24, 12, 18),
+            'F' => senjin.color.rgb(244, 104, 36),
+            'f' => senjin.color.rgb(252, 146, 46),
+            'Y' => senjin.color.rgb(255, 224, 92),
+            'T' => senjin.color.rgb(112, 74, 52),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_enemy_horror() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "...oo....oo...",
+        "..oPPooooPPo..",
+        ".oPPPPPPPPPPo.",
+        ".oPPKWWPPKWWo.",
+        "oPPPKWWPPKWWPo",
+        "oPPPPPPPPPPPPo",
+        "oPppPPWWPPppPo",
+        ".oPppPPPPppPo.",
+        ".oP.oPPPPo.Po.",
+        "..o.oPppPo.o..",
+        "....oP..Po....",
+        "....oo..oo....",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(18, 10, 28),
+            'P' => senjin.color.rgb(154, 58, 224),
+            'p' => senjin.color.rgb(96, 32, 152),
+            'K' => senjin.color.rgb(24, 12, 36),
+            'W' => senjin.color.rgb(246, 212, 255),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_enemy_hexpriest() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        ".....oooo.....",
+        "....oJJJJo....",
+        "...oJDKKDJo.j.",
+        "...oDKJJKDojJj",
+        "....oDDDDoo.j.",
+        "..ooDDDDDDooT.",
+        ".oDDJDDDDJDDT.",
+        ".oDDDJJJJDDDT.",
+        "..oDDDDDDDDo..",
+        "..oDDJDDJDDo..",
+        "..oDDDDDDDDo..",
+        "...oooooooo...",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(12, 16, 18),
+            'D' => senjin.color.rgb(42, 56, 62),
+            'K' => senjin.color.rgb(14, 18, 22),
+            'J' => senjin.color.rgb(88, 238, 142),
+            'j' => senjin.color.rgb(168, 255, 198),
+            'T' => senjin.color.rgb(112, 92, 68),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_enemy_juggernaut() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "..oo..oooo..oo..",
+        ".oGGooAAAAooGGo.",
+        "..oAAAAAAAAAAo..",
+        "..oAAKRRRRKAAo..",
+        ".ooGGAAAAAAGGoo.",
+        "oGGAAgAAAAgAAGGo",
+        "oGAAgAARRAAgAAGo",
+        "oGAAgAARRAAgAAGo",
+        "oGAAgAAAAAAgAAGo",
+        ".oAAgAAAAAAgAAo.",
+        ".oAAooAAAAooAAo.",
+        "..oo.oAAooAAo...",
+        "....oGAAooAAGo..",
+        "....oAAo..oAAo..",
+        "....oooo..oooo..",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(12, 10, 18),
+            'A' => senjin.color.rgb(66, 68, 86),
+            'G' => senjin.color.rgb(218, 174, 68),
+            'g' => senjin.color.rgb(146, 114, 46),
+            'R' => senjin.color.rgb(238, 52, 62),
+            'K' => senjin.color.rgb(22, 14, 22),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_boss_malakar() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "..o...o..o...o..",
+        ".oGo.oGooGo.oGo.",
+        "..oGooGGGGooGo..",
+        "..oGGGGGGGGGGoo.",
+        "..oAAKRRRRKAAoo.",
+        ".oAAKRWWWWKRAAo.",
+        ".ooGGAAAAAAGGoo.",
+        "oGGAAgRRRRgAAGGo",
+        "oGAAgRYYYYRgAAGo",
+        "oGAAgRWWWWKgAAGo",
+        "oGAAgRYYYYRgAAGo",
+        ".oAAgARRRRAgAAo.",
+        ".oAAooAAAAooAAo.",
+        "..oAAoAAAAoAAo..",
+        "..oGAAoAAoAAGo..",
+        "..oAAo.oo.oAAo..",
+        "..oooo....oooo..",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(12, 8, 16),
+            'A' => senjin.color.rgb(46, 38, 56),
+            'G' => senjin.color.rgb(238, 186, 68),
+            'g' => senjin.color.rgb(164, 122, 42),
+            'R' => senjin.color.rgb(232, 44, 56),
+            'Y' => senjin.color.rgb(255, 206, 78),
+            'W' => senjin.color.rgb(255, 248, 224),
+            'K' => senjin.color.rgb(20, 10, 18),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_prop_rift() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "....oooooo....",
+        "..ooGGGGGGoo..",
+        ".oGGPRRRRGPGo.",
+        ".oGPRYYYYRPGo.",
+        "oGPRYWWWWYRPGo",
+        "oGPRYWWWWYRPGo",
+        "oGPRYWWWWYRPGo",
+        ".oGPRYYYYRPGo.",
+        ".oGGPRRRRGPGo.",
+        "..ooGGGGGGoo..",
+        "....oooooo....",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(18, 10, 24),
+            'G' => senjin.color.rgb(208, 164, 68),
+            'P' => senjin.color.rgb(148, 42, 162),
+            'R' => senjin.color.rgb(232, 52, 68),
+            'Y' => senjin.color.rgb(255, 188, 72),
+            'W' => senjin.color.rgb(255, 248, 224),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_prop_torch() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "...oo...",
+        "..oYYo..",
+        ".oFWWFo.",
+        ".oFYYFo.",
+        "..oFFo..",
+        ".oGGGGoo",
+        "..oDDo..",
+        "..oDDo..",
+        "..oDDo..",
+        "..oooo..",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(18, 14, 22),
+            'D' => senjin.color.rgb(66, 62, 74),
+            'G' => senjin.color.rgb(188, 148, 62),
+            'F' => senjin.color.rgb(246, 118, 36),
+            'Y' => senjin.color.rgb(255, 214, 78),
+            'W' => senjin.color.rgb(255, 250, 220),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_prop_relic() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "....oooo....",
+        "...oGGGGoo..",
+        "..oGYYYYGo..",
+        ".oGYWWWWYGo.",
+        ".oGYWRRWYGo.",
+        ".oGYWWWWYGo.",
+        "..oGYYYYGo..",
+        "...oGGGGoo..",
+        "....oooo....",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(24, 16, 12),
+            'G' => senjin.color.rgb(208, 142, 46),
+            'Y' => senjin.color.rgb(255, 204, 74),
+            'W' => senjin.color.rgb(255, 246, 206),
+            'R' => senjin.color.rgb(236, 58, 48),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_cursor_gauntlet() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "oo........",
+        "oYo.......",
+        "oYYo......",
+        "oYGYo.....",
+        "oYGGYo....",
+        "oYGGGYo...",
+        "oYGGoooo..",
+        "oYoGo.....",
+        "oo.oGo....",
+        "....oo....",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(14, 10, 18),
+            'Y' => senjin.color.rgb(252, 226, 134),
+            'G' => senjin.color.rgb(204, 152, 54),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+priv fn make_cursor_target() -> senjin.render2d.Sprite {
+    let rows: Vec<str> = [
+        "....oo....",
+        "...oRRo...",
+        "..oRo.Ro..",
+        ".oRo..oRo.",
+        "oRo.YY.oRo",
+        "oRo.YY.oRo",
+        ".oRo..oRo.",
+        "..oRo.Ro..",
+        "...oRRo...",
+        "....oo....",
+    ]
+    decode_art(rows) { ch =>
+        match ch {
+            'o' => senjin.color.rgb(22, 8, 12),
+            'R' => senjin.color.rgb(242, 54, 68),
+            'Y' => senjin.color.rgb(255, 224, 112),
+            _ => senjin.color.TRANSPARENT,
+        }
+    }
+}
+
+pub fn build_atlas() -> Vec<senjin.render2d.Sprite> {
+    let atlas: Vec<senjin.render2d.Sprite> = []
+    atlas.push(make_hero_reaver())
+    atlas.push(make_hero_ashborn())
+    atlas.push(make_hero_monolith())
+    atlas.push(make_hero_necro())
+    atlas.push(make_summon_thrall())
+    atlas.push(make_summon_wisp())
+    atlas.push(make_enemy_ghoul())
+    atlas.push(make_enemy_archer())
+    atlas.push(make_enemy_zealot())
+    atlas.push(make_enemy_construct())
+    atlas.push(make_enemy_pyromancer())
+    atlas.push(make_enemy_horror())
+    atlas.push(make_enemy_hexpriest())
+    atlas.push(make_enemy_juggernaut())
+    atlas.push(make_boss_malakar())
+    atlas.push(make_prop_rift())
+    atlas.push(make_prop_torch())
+    atlas.push(make_prop_relic())
+    atlas.push(make_cursor_gauntlet())
+    atlas.push(make_cursor_target())
+    atlas
+}
+
+/// Draws a PoE2 dark-gothic hammered-gold framed panel with subtle corner filigree.
+pub fn draw_gothic_panel(
+    mut fb: senjin.framebuffer.Framebuffer,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    bg: senjin.color.Color,
+    border: senjin.color.Color,
+) {
+    senjin.render2d.fill_rect(mut fb, x, y, w, h, bg)
+    senjin.render2d.draw_rect(mut fb, x, y, w, h, border)
+    let inner = border.scale_rgb(0.45)
+    if w > 4 && h > 4 {
+        senjin.render2d.draw_rect(mut fb, x + 1, y + 1, w - 2, h - 2, inner)
+    }
+    // Ornate bright gold corner rivets
+    let rivet = senjin.color.rgb(246, 214, 126)
+    fb.set_pixel(x, y, rivet)
+    fb.set_pixel(x + w - 1, y, rivet)
+    fb.set_pixel(x, y + h - 1, rivet)
+    fb.set_pixel(x + w - 1, y + h - 1, rivet)
+    fb.set_pixel(x + 2, y + 2, border)
+    fb.set_pixel(x + w - 3, y + 2, border)
+    fb.set_pixel(x + 2, y + h - 3, border)
+    fb.set_pixel(x + w - 3, y + h - 3, border)
+}

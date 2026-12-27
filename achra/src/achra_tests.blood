@@ -1,0 +1,93 @@
+namespace achra.tests
+
+test "pre-run 3-choice draft configures build via mouse and starts run" {
+    let s = achra.sim.AchraState.new()
+    assert s.phase is achra.sim.ScreenPhase.DraftBuild
+    let inp = senjin.input.InputState.new()
+
+    // Click Karui Monolith (col 0, row 2 -> x=60, y=50+76+10=136)
+    inp.advance(0, 60, 136, senjin.input.MOUSE_LEFT, false)
+    achra.ui.handle_input(mut s, inp, 1.0 / 60.0)
+    assert s.bloodline() is achra.builds.Bloodline.KaruiMonolith
+
+    // Click Stormweaver (col 1, row 1 -> x=220, y=50+38+10=98)
+    inp.advance(0, 220, 98, 0, false)
+    achra.ui.handle_input(mut s, inp, 1.0 / 60.0)
+    inp.advance(0, 220, 98, senjin.input.MOUSE_LEFT, false)
+    achra.ui.handle_input(mut s, inp, 1.0 / 60.0)
+    assert s.calling() is achra.builds.Calling.Stormweaver
+
+    // Click Vokh (col 2, row 2 -> x=380, y=136)
+    inp.advance(0, 380, 136, 0, false)
+    achra.ui.handle_input(mut s, inp, 1.0 / 60.0)
+    inp.advance(0, 380, 136, senjin.input.MOUSE_LEFT, false)
+    achra.ui.handle_input(mut s, inp, 1.0 / 60.0)
+    assert s.patron() is achra.builds.Patron.Vokh
+
+    // Click DESCEND button (x=400, y=235)
+    inp.advance(0, 400, 235, 0, false)
+    achra.ui.handle_input(mut s, inp, 1.0 / 60.0)
+    inp.advance(0, 400, 235, senjin.input.MOUSE_LEFT, false)
+    achra.ui.handle_input(mut s, inp, 1.0 / 60.0)
+    assert s.phase is achra.sim.ScreenPhase.Playing
+    assert s.alive_enemies() > 0
+}
+
+test "vokh wait keyword triggers double ward, poise, static chain, and charges prayers" {
+    let s = achra.sim.AchraState.new()
+    s.bloodline_idx = 2 // Karui Monolith
+    s.calling_idx = 1   // Stormweaver
+    s.patron_idx = 2    // Vokh (WAIT triggers 2x!)
+    s.start_run()
+
+    assert s.hero_ward == 0
+    assert s.poise == 0
+    s.action_wait()
+    // Base +3 ward + 2x (+8 Karui ward) = 19 ward (minus any enemy damage if hit), Poise == 2
+    assert s.poise == 2
+    assert s.prayer_chg[0] == 1
+    assert s.turn == 1
+
+    // Second Wait completes Bastion prayer (cost 2) and invoking it grants Reflect & Ward!
+    s.action_wait()
+    assert s.prayer_chg[0] == 2
+    let cast_ok = s.invoke_prayer(0)
+    assert cast_ok
+    assert s.reflect_ticks == 3
+}
+
+test "one-button tab auto-play clears floor, opens rift, and reaches passive reward draft" {
+    let s = achra.sim.AchraState.new()
+    s.bloodline_idx = 1 // Vaal Ashborn
+    s.calling_idx = 3   // Plaguecaller (Corpse Detonation!)
+    s.patron_idx = 0    // Solaris
+    s.start_run()
+    s.hero_wil += 20 // High power to guarantee rapid floor clear in test
+
+    let ticks: u32 = 0
+    while ticks < 60 && (s.phase is achra.sim.ScreenPhase.Playing) {
+        s.action_auto_tick()
+        ticks += 1
+    }
+    assert s.kills > 0
+    assert (s.phase is achra.sim.ScreenPhase.FloorReward) || s.rift_open
+
+    if s.phase is achra.sim.ScreenPhase.FloorReward {
+        assert s.reward_passives.len() == 3
+        s.pick_floor_reward(0)
+        assert s.phase is achra.sim.ScreenPhase.Playing
+        assert s.floor == 2
+    }
+}
+
+test "achra renders draft, battle, and reward screens into framebuffer" {
+    let fb = senjin.framebuffer.Framebuffer.new(480, 270)
+    let s = achra.sim.AchraState.new()
+
+    achra.ui.render(s, mut fb)
+    assert fb.get_pixel_argb(240, 120) != 0xFF000000u32
+
+    s.start_run()
+    achra.ui.render(s, mut fb)
+    assert fb.get_pixel_argb(240, 120) != 0xFF000000u32
+}

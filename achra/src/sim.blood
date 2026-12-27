@@ -1,0 +1,1932 @@
+namespace achra.sim
+
+pub const GRID_W: i32 = 13
+pub const GRID_H: i32 = 11
+pub const MAX_FLOOR: u32 = 7
+
+// Wall / structure grid values
+pub const CELL_FLOOR: u8 = 0
+pub const CELL_WALL: u8 = 1
+pub const CELL_PILLAR: u8 = 2
+pub const CELL_RIFT: u8 = 3
+
+// Persistent combat floor stains
+pub const STAIN_NONE: u8 = 0
+pub const STAIN_BLOOD: u8 = 1
+pub const STAIN_SCORCH: u8 = 2
+pub const STAIN_FROST: u8 = 3
+pub const STAIN_BLIGHT: u8 = 4
+
+@derive(Copy, Eq, Show)
+pub enum ScreenPhase {
+    DraftBuild
+    Playing
+    FloorReward
+    Victory
+    Defeat
+}
+
+@derive(Copy, Eq, Show)
+pub enum UnitKind {
+    Thrall
+    Wisp
+    Ghoul
+    Archer
+    Zealot
+    Construct
+    Pyromancer
+    Horror
+    HexPriest
+    Juggernaut
+    Malakar
+}
+
+@derive(Copy, Eq, Show)
+pub enum EliteMod {
+    None
+    Armored
+    Vampiric
+    Volatile
+    Hexer
+}
+
+/// Compact 56-byte unit struct representing enemies and player summons.
+@derive(Copy, Show)
+pub struct Unit {
+    pub is_ally: bool
+    pub kind: UnitKind
+    pub elite: EliteMod
+    pub gx: i32
+    pub gz: i32
+    pub hp: i32
+    pub max_hp: i32
+    pub atk: i32
+    pub armor: i32
+    pub burn: i32
+    pub bleed: i32
+    pub condemn: i32
+    pub stun: i32
+    pub telegraph: i32
+    pub tele_x: i32
+    pub tele_z: i32
+    pub flash_t: f32
+}
+
+@derive(Copy, Eq, Show)
+pub enum BeamKind {
+    Lightning
+    FireBeam
+    BloodBolt
+    ShockRing
+    SlashFlash
+}
+
+@derive(Copy, Show)
+pub struct BeamFx {
+    pub kind: BeamKind
+    pub x0: i32
+    pub z0: i32
+    pub x1: i32
+    pub z1: i32
+    pub radius: i32
+    pub color: senjin.color.Color
+    pub timer: f32
+    pub max_timer: f32
+}
+
+pub struct FloatPopup {
+    pub gx: f32
+    pub gz: f32
+    pub offset_y: f32
+    pub text: str
+    pub color: senjin.color.Color
+    pub timer: f32
+}
+
+@derive(Copy, Show)
+pub struct FloorRelicDrop {
+    pub active: bool
+    pub gx: i32
+    pub gz: i32
+    pub relic: achra.builds.RelicId
+}
+
+pub struct AchraState {
+    pub phase: ScreenPhase
+    pub rng: senjin.rand.Rng
+    pub sprites: Vec<senjin.render2d.Sprite>
+    pub time: f32
+    pub shake_t: f32
+    pub shake_mag: f32
+
+    // Pre-run 3-choice build selection
+    pub bloodline_idx: u32
+    pub calling_idx: u32
+    pub patron_idx: u32
+    pub draft_col: u32
+
+    // Active run progression
+    pub floor: u32
+    pub turn: u32
+    pub kills: u32
+    pub rift_open: bool
+    pub rift_x: i32
+    pub rift_z: i32
+    pub time_freeze_ticks: i32
+
+    // Hero state & dynamic Achra status stacks
+    pub hx: i32
+    pub hz: i32
+    pub hero_hp: i32
+    pub hero_max_hp: i32
+    pub hero_ward: i32
+    pub hero_atk: i32
+    pub hero_wil: i32
+    pub hero_armor: i32
+    pub hero_crit: i32
+    pub hero_flash_t: f32
+
+    // Build status counters
+    pub bloodlust: i32
+    pub zeal: i32
+    pub poise: i32
+    pub static_chg: i32
+    pub reflect_ticks: i32
+    pub prayer_chg: Vec<u32>
+
+    // Equipped Relics (Weapon, Armor, Talisman) & Passives (12-element stack counts)
+    pub relic_weapon: achra.builds.RelicId
+    pub relic_armor: achra.builds.RelicId
+    pub relic_talisman: achra.builds.RelicId
+    pub passive_ranks: Vec<u32>
+
+    // Between-floor reward draft (3 passives + 1 optional relic)
+    pub reward_passives: Vec<achra.builds.PassiveId>
+    pub reward_relic: achra.builds.RelicId
+    pub reward_hover: i32
+    pub floor_drop: FloorRelicDrop
+
+    // Battlefield grid, units, torches, FX, and proc log
+    pub cells: Vec<u8>
+    pub stains: Vec<u8>
+    pub torches: Vec<senjin.math.IVec2>
+    pub units: Vec<Unit>
+    pub beams: Vec<BeamFx>
+    pub popups: Vec<FloatPopup>
+    pub log: Vec<str>
+
+    // Mouse / hover UI state
+    pub mouse_x: i32
+    pub mouse_y: i32
+    pub hover_gx: i32
+    pub hover_gz: i32
+    pub hover_unit: i32
+    pub hover_btn: i32
+    pub auto_hold_cd: f32
+}
+
+pub fn unit_name(k: UnitKind) -> str {
+    match k {
+        UnitKind.Thrall => "BONE THRALL",
+        UnitKind.Wisp => "ARCANE WISP",
+        UnitKind.Ghoul => "OGHAM GHOUL",
+        UnitKind.Archer => "BONE ARCHER",
+        UnitKind.Zealot => "BLOOD ZEALOT",
+        UnitKind.Construct => "VAAL CONSTRUCT",
+        UnitKind.Pyromancer => "PYRE MAGE",
+        UnitKind.Horror => "BREACH HORROR",
+        UnitKind.HexPriest => "HEX PRIEST",
+        UnitKind.Juggernaut => "OBSIDIAN GUARD",
+        UnitKind.Malakar => "MALAKAR (BOSS)",
+    }
+}
+
+pub fn unit_sprite(k: UnitKind) -> u32 {
+    match k {
+        UnitKind.Thrall => achra.sprites.SP_SUMMON_THRALL,
+        UnitKind.Wisp => achra.sprites.SP_SUMMON_WISP,
+        UnitKind.Ghoul => achra.sprites.SP_ENEMY_GHOUL,
+        UnitKind.Archer => achra.sprites.SP_ENEMY_ARCHER,
+        UnitKind.Zealot => achra.sprites.SP_ENEMY_ZEALOT,
+        UnitKind.Construct => achra.sprites.SP_ENEMY_CONSTRUCT,
+        UnitKind.Pyromancer => achra.sprites.SP_ENEMY_PYROMANCER,
+        UnitKind.Horror => achra.sprites.SP_ENEMY_HORROR,
+        UnitKind.HexPriest => achra.sprites.SP_ENEMY_HEXPRIEST,
+        UnitKind.Juggernaut => achra.sprites.SP_ENEMY_JUGGERNAUT,
+        UnitKind.Malakar => achra.sprites.SP_BOSS_MALAKAR,
+    }
+}
+
+pub fn unit_range(k: UnitKind) -> i32 {
+    match k {
+        UnitKind.Wisp => 3,
+        UnitKind.Archer => 4,
+        UnitKind.Pyromancer => 4,
+        UnitKind.HexPriest => 4,
+        UnitKind.Malakar => 2,
+        _ => 1,
+    }
+}
+
+pub fn elite_prefix(e: EliteMod) -> str {
+    match e {
+        EliteMod.None => "",
+        EliteMod.Armored => "IRON ",
+        EliteMod.Vampiric => "LEECH ",
+        EliteMod.Volatile => "VOLATILE ",
+        EliteMod.Hexer => "HEX ",
+    }
+}
+
+pub fn biome_name(floor: u32) -> str {
+    if floor <= 2 {
+        "OGHAM OSSUARY"
+    } else if floor <= 4 {
+        "VAAL ASH-VAULT"
+    } else if floor <= 6 {
+        "DROWNED CATHEDRAL"
+    } else {
+        "SANCTUM OF SIN"
+    }
+}
+
+pub fn chebyshev(x0: i32, z0: i32, x1: i32, z1: i32) -> i32 {
+    let dx = (x1 - x0).abs()
+    let dz = (z1 - z0).abs()
+    if dx > dz { dx } else { dz }
+}
+
+pub fn AchraState.bloodline(s: AchraState) -> achra.builds.Bloodline {
+    achra.builds.bloodline_from_idx(s.bloodline_idx)
+}
+
+pub fn AchraState.calling(s: AchraState) -> achra.builds.Calling {
+    achra.builds.calling_from_idx(s.calling_idx)
+}
+
+pub fn AchraState.patron(s: AchraState) -> achra.builds.Patron {
+    achra.builds.patron_from_idx(s.patron_idx)
+}
+
+pub fn AchraState.passive_rank(s: AchraState, p: achra.builds.PassiveId) -> u32 {
+    let idx: u64 = match p {
+        achra.builds.PassiveId.ConductiveBlood => 0,
+        achra.builds.PassiveId.PyreStillness => 1,
+        achra.builds.PassiveId.MartyrsThorns => 2,
+        achra.builds.PassiveId.BlightedCorpses => 3,
+        achra.builds.PassiveId.ExecutionersZeal => 4,
+        achra.builds.PassiveId.WardensAegis => 5,
+        achra.builds.PassiveId.VampiricArc => 6,
+        achra.builds.PassiveId.SeismicStep => 7,
+        achra.builds.PassiveId.AshenNova => 8,
+        achra.builds.PassiveId.BoneCarapace => 9,
+        achra.builds.PassiveId.BreachTempo => 10,
+        achra.builds.PassiveId.SanguineTide => 11,
+    }
+    if idx < s.passive_ranks.len() { s.passive_ranks[idx] } else { 0 }
+}
+
+pub fn AchraState.has_relic(s: AchraState, r: achra.builds.RelicId) -> bool {
+    s.relic_weapon == r || s.relic_armor == r || s.relic_talisman == r
+}
+
+pub fn AchraState.push_log(mut s: AchraState, move msg: str) {
+    s.log.push(msg)
+    if s.log.len() > 4 {
+        let trimmed: Vec<str> = []
+        let i: u64 = s.log.len() - 4
+        while i < s.log.len() {
+            trimmed.push(s.log[i].clone())
+            i += 1
+        }
+        s.log = trimmed
+    }
+}
+
+pub fn AchraState.push_popup(mut s: AchraState, gx: i32, gz: i32, move text: str, color: senjin.color.Color) {
+    if s.popups.len() < 36 {
+        // Stagger vertically when multiple procs fire on the same tile on one tick
+        let stack_off: f32 = 0.0
+        for p in s.popups {
+            if (p.gx - gx.to_f32()).abs() < 0.8 && (p.gz - gz.to_f32()).abs() < 0.8 {
+                stack_off += 9.0
+            }
+        }
+        s.popups.push(FloatPopup {
+            gx: gx.to_f32()
+            gz: gz.to_f32()
+            offset_y: stack_off
+            text
+            color
+            timer: 0.85
+        })
+    }
+}
+
+pub fn AchraState.push_beam(
+    mut s: AchraState,
+    kind: BeamKind,
+    x0: i32,
+    z0: i32,
+    x1: i32,
+    z1: i32,
+    radius: i32,
+    color: senjin.color.Color,
+    dur: f32,
+) {
+    if s.beams.len() < 48 {
+        s.beams.push(BeamFx { kind, x0, z0, x1, z1, radius, color, timer: dur, max_timer: dur })
+    }
+}
+
+pub fn AchraState.in_bounds(_s: AchraState, gx: i32, gz: i32) -> bool {
+    gx >= 0 && gz >= 0 && gx < GRID_W && gz < GRID_H
+}
+
+pub fn AchraState.cell_at(s: AchraState, gx: i32, gz: i32) -> u8 {
+    if !s.in_bounds(gx, gz) { return CELL_WALL }
+    s.cells[(gz * GRID_W + gx).to_u64()]
+}
+
+pub fn AchraState.set_cell(mut s: AchraState, gx: i32, gz: i32, val: u8) {
+    if !s.in_bounds(gx, gz) { return }
+    s.cells[(gz * GRID_W + gx).to_u64()] = val
+}
+
+pub fn AchraState.stain_at(s: AchraState, gx: i32, gz: i32) -> u8 {
+    if !s.in_bounds(gx, gz) { return STAIN_NONE }
+    s.stains[(gz * GRID_W + gx).to_u64()]
+}
+
+pub fn AchraState.set_stain(mut s: AchraState, gx: i32, gz: i32, val: u8) {
+    if !s.in_bounds(gx, gz) { return }
+    if s.cell_at(gx, gz) == CELL_FLOOR {
+        s.stains[(gz * GRID_W + gx).to_u64()] = val
+    }
+}
+
+pub fn AchraState.unit_at(s: AchraState, gx: i32, gz: i32) -> i32 {
+    for i in 0..s.units.len() {
+        if s.units[i].hp > 0 && s.units[i].gx == gx && s.units[i].gz == gz {
+            return i.to_i32()
+        }
+    }
+    -1
+}
+
+pub fn AchraState.is_walkable(s: AchraState, gx: i32, gz: i32) -> bool {
+    let c = s.cell_at(gx, gz)
+    if c == CELL_WALL || c == CELL_PILLAR { return false }
+    if gx == s.hx && gz == s.hz { return false }
+    s.unit_at(gx, gz) < 0
+}
+
+pub fn AchraState.alive_enemies(s: AchraState) -> u32 {
+    let count: u32 = 0
+    for u in s.units {
+        if !u.is_ally && u.hp > 0 { count += 1 }
+    }
+    count
+}
+
+pub fn AchraState.alive_allies(s: AchraState) -> u32 {
+    let count: u32 = 0
+    for u in s.units {
+        if u.is_ally && u.hp > 0 { count += 1 }
+    }
+    count
+}
+
+pub fn AchraState.effective_armor(s: AchraState) -> i32 {
+    let a = s.hero_armor + s.poise * 2
+    let bone = s.passive_rank(achra.builds.PassiveId.BoneCarapace).to_i32()
+    a + bone * 3 * s.alive_allies().to_i32()
+}
+
+pub fn AchraState.effective_atk(s: AchraState) -> i32 {
+    let base = s.hero_atk + s.bloodlust * 3 + s.zeal * 2
+    if base < 6 { 6 } else { base }
+}
+
+pub fn AchraState.effective_wil(s: AchraState) -> i32 {
+    let base = s.hero_wil + s.zeal * 2
+    if base < 6 { 6 } else { base }
+}
+
+pub fn AchraState.attack_range(s: AchraState) -> i32 {
+    achra.builds.calling_range(s.calling())
+}
+
+pub fn AchraState.max_summons(s: AchraState) -> u32 {
+    let base: u32 = if s.bloodline() is achra.builds.Bloodline.EzomyteNecro || s.patron() is achra.builds.Patron.Morrigan {
+        5
+    } else {
+        3
+    }
+    if s.has_relic(achra.builds.RelicId.HollowIdol) { base + 2 } else { base }
+}
+
+pub fn AchraState.new() -> AchraState {
+    AchraState {
+        phase: ScreenPhase.DraftBuild
+        rng: senjin.rand.Rng.new(0xAC48_A002_9E37u64)
+        sprites: achra.sprites.build_atlas()
+        time: 0.0
+        shake_t: 0.0
+        shake_mag: 0.0
+
+        bloodline_idx: 0
+        calling_idx: 0
+        patron_idx: 0
+        draft_col: 0
+
+        floor: 1
+        turn: 0
+        kills: 0
+        rift_open: false
+        rift_x: GRID_W - 2
+        rift_z: GRID_H / 2
+        time_freeze_ticks: 0
+
+        hx: 2
+        hz: GRID_H / 2
+        hero_hp: 100
+        hero_max_hp: 100
+        hero_ward: 0
+        hero_atk: 16
+        hero_wil: 12
+        hero_armor: 8
+        hero_crit: 15
+        hero_flash_t: 0.0
+
+        bloodlust: 0
+        zeal: 0
+        poise: 0
+        static_chg: 0
+        reflect_ticks: 0
+        prayer_chg: Vec.filled<u32>(3, 0)
+
+        relic_weapon: achra.builds.RelicId.None
+        relic_armor: achra.builds.RelicId.None
+        relic_talisman: achra.builds.RelicId.None
+        passive_ranks: Vec.filled<u32>(12, 0)
+
+        reward_passives: []
+        reward_relic: achra.builds.RelicId.None
+        reward_hover: -1
+        floor_drop: FloorRelicDrop { active: false, gx: 0, gz: 0, relic: achra.builds.RelicId.None }
+
+        cells: Vec.filled<u8>((GRID_W * GRID_H).to_u64(), CELL_FLOOR)
+        stains: Vec.filled<u8>((GRID_W * GRID_H).to_u64(), STAIN_NONE)
+        torches: []
+        units: []
+        beams: []
+        popups: []
+        log: []
+
+        mouse_x: 240
+        mouse_y: 135
+        hover_gx: -1
+        hover_gz: -1
+        hover_unit: -1
+        hover_btn: -1
+        auto_hold_cd: 0.0
+    }
+}
+
+/// Applies the 3 pre-run build choices and launches Floor 1!
+pub fn AchraState.start_run(mut s: AchraState) {
+    s.floor = 1
+    s.turn = 0
+    s.kills = 0
+    s.time_freeze_ticks = 0
+    s.bloodlust = 0
+    s.zeal = 0
+    s.poise = 0
+    s.static_chg = 0
+    s.reflect_ticks = 0
+    s.prayer_chg = Vec.filled<u32>(3, 0)
+    s.passive_ranks = Vec.filled<u32>(12, 0)
+    s.relic_weapon = achra.builds.RelicId.None
+    s.relic_armor = achra.builds.RelicId.None
+    s.relic_talisman = achra.builds.RelicId.None
+    s.log.clear()
+    s.beams.clear()
+    s.popups.clear()
+
+    // Base stats from Bloodline
+    match s.bloodline() {
+        achra.builds.Bloodline.OghamReaver => {
+            s.hero_max_hp = 118
+            s.hero_atk = 18
+            s.hero_wil = 10
+            s.hero_armor = 9
+            s.hero_crit = 18
+        },
+        achra.builds.Bloodline.VaalAshborn => {
+            s.hero_max_hp = 98
+            s.hero_atk = 14
+            s.hero_wil = 16
+            s.hero_armor = 7
+            s.hero_crit = 15
+        },
+        achra.builds.Bloodline.KaruiMonolith => {
+            s.hero_max_hp = 126
+            s.hero_atk = 15
+            s.hero_wil = 11
+            s.hero_armor = 16
+            s.hero_crit = 10
+        },
+        achra.builds.Bloodline.EzomyteNecro => {
+            s.hero_max_hp = 96
+            s.hero_atk = 13
+            s.hero_wil = 15
+            s.hero_armor = 7
+            s.hero_crit = 15
+        },
+    }
+
+    // Modifiers from Calling
+    match s.calling() {
+        achra.builds.Calling.Templar => {
+            s.hero_armor += 6
+            s.hero_atk += 4
+            s.hero_max_hp += 14
+        },
+        achra.builds.Calling.Stormweaver => {
+            s.hero_wil += 6
+            s.hero_crit += 8
+        },
+        achra.builds.Calling.Bloodhunter => {
+            s.hero_atk += 5
+            s.hero_crit += 14
+        },
+        achra.builds.Calling.Plaguecaller => {
+            s.hero_wil += 6
+            s.hero_max_hp += 6
+        },
+    }
+
+    // Patron starting bonus
+    if s.patron() is achra.builds.Patron.Aetheris {
+        s.hero_crit += 18
+    } else if s.patron() is achra.builds.Patron.Vokh {
+        s.hero_armor += 4
+    }
+
+    s.hero_hp = s.hero_max_hp
+    s.hero_ward = 0
+    s.phase = ScreenPhase.Playing
+    s.generate_floor(1)
+    s.push_log("${achra.builds.bloodline_name(s.bloodline())} ${achra.builds.calling_name(s.calling())}")
+    s.push_log("PATRON: ${achra.builds.patron_name(s.patron())} - TAB AUTO / SPC WAIT")
+}
+
+priv fn AchraState.summon_ally_near(mut s: AchraState, kind: UnitKind, cx: i32, cz: i32) -> bool {
+    if s.alive_allies() >= s.max_summons() { return false }
+    // Search spiral rings 1..2 around (cx, cz)
+    let r: i32 = 1
+    while r <= 2 {
+        let dz = -r
+        while dz <= r {
+            let dx = -r
+            while dx <= r {
+                let nx = cx + dx
+                let nz = cz + dz
+                if s.is_walkable(nx, nz) {
+                    let morr = s.patron() is achra.builds.Patron.Morrigan
+                    let base_hp = if kind is UnitKind.Thrall { 26 + s.effective_wil() } else { 18 + s.effective_wil() / 2 }
+                    let base_atk = if kind is UnitKind.Thrall { 9 + s.effective_wil() / 2 } else { 10 + s.effective_wil() * 2 / 3 }
+                    let hp = if morr { (base_hp * 3) / 2 } else { base_hp }
+                    let atk = if morr { (base_atk * 3) / 2 } else { base_atk }
+                    s.units.push(Unit {
+                        is_ally: true
+                        kind
+                        elite: EliteMod.None
+                        gx: nx
+                        gz: nz
+                        hp
+                        max_hp: hp
+                        atk
+                        armor: if kind is UnitKind.Thrall { 4 } else { 1 }
+                        burn: 0
+                        bleed: 0
+                        condemn: 0
+                        stun: 0
+                        telegraph: 0
+                        tele_x: nx
+                        tele_z: nz
+                        flash_t: 0.0
+                    })
+                    s.push_popup(nx, nz, if kind is UnitKind.Thrall { "+THRALL" } else { "+WISP" }, senjin.color.rgb(104, 242, 168))
+                    return true
+                }
+                dx += 1
+            }
+            dz += 1
+        }
+        r += 1
+    }
+    false
+}
+
+priv fn make_enemy(kind: UnitKind, elite: EliteMod, floor: u32, gx: i32, gz: i32) -> Unit {
+    let scale = floor.to_i32() - 1
+    let hp: i32 = match kind {
+        UnitKind.Ghoul => 22 + scale * 9,
+        UnitKind.Archer => 18 + scale * 7,
+        UnitKind.Zealot => 28 + scale * 10,
+        UnitKind.Construct => 40 + scale * 12,
+        UnitKind.Pyromancer => 24 + scale * 8,
+        UnitKind.Horror => 36 + scale * 11,
+        UnitKind.HexPriest => 30 + scale * 9,
+        UnitKind.Juggernaut => 56 + scale * 14,
+        UnitKind.Malakar => 340,
+        _ => 20,
+    }
+    let atk: i32 = match kind {
+        UnitKind.Ghoul => 8 + scale * 2,
+        UnitKind.Archer => 9 + scale * 2,
+        UnitKind.Zealot => 11 + scale * 2,
+        UnitKind.Construct => 12 + scale * 3,
+        UnitKind.Pyromancer => 12 + scale * 3,
+        UnitKind.Horror => 14 + scale * 3,
+        UnitKind.HexPriest => 10 + scale * 2,
+        UnitKind.Juggernaut => 16 + scale * 3,
+        UnitKind.Malakar => 24,
+        _ => 8,
+    }
+    let armor: i32 = match kind {
+        UnitKind.Construct => 6 + scale,
+        UnitKind.Juggernaut => 10 + scale,
+        UnitKind.Malakar => 12,
+        _ => scale / 2,
+    }
+
+    let final_hp = if !(elite is EliteMod.None) { (hp * 16) / 10 } else { hp }
+    let final_atk = if !(elite is EliteMod.None) { (atk * 13) / 10 } else { atk }
+    let final_arm = if elite is EliteMod.Armored { armor + 10 } else { armor }
+
+    Unit {
+        is_ally: false
+        kind
+        elite
+        gx
+        gz
+        hp: final_hp
+        max_hp: final_hp
+        atk: final_atk
+        armor: final_arm
+        burn: 0
+        bleed: 0
+        condemn: 0
+        stun: 0
+        telegraph: 0
+        tele_x: gx
+        tele_z: gz
+        flash_t: 0.0
+    }
+}
+
+pub fn AchraState.generate_floor(mut s: AchraState, floor: u32) {
+    s.floor = floor
+    s.rift_open = false
+    s.rift_x = GRID_W - 2
+    s.rift_z = GRID_H / 2
+    s.time_freeze_ticks = 0
+    s.floor_drop = FloorRelicDrop { active: false, gx: 0, gz: 0, relic: achra.builds.RelicId.None }
+
+    // Carry over soft buffers, reset per-floor stacks slightly
+    s.bloodlust = s.bloodlust / 2
+    s.zeal = s.zeal / 2
+    s.poise = 0
+    s.static_chg = 0
+    s.reflect_ticks = 0
+    let aegis_r = s.passive_rank(achra.builds.PassiveId.WardensAegis).to_i32()
+    s.hero_ward = aegis_r * 28
+
+    // Build gothic chamber perimeter walls & symmetrical pillars
+    let count = (GRID_W * GRID_H).to_u64()
+    s.cells = Vec.filled<u8>(count, CELL_FLOOR)
+    s.stains = Vec.filled<u8>(count, STAIN_NONE)
+    s.torches.clear()
+    s.units.clear()
+    s.beams.clear()
+    s.popups.clear()
+
+    let gz: i32 = 0
+    while gz < GRID_H {
+        let gx: i32 = 0
+        while gx < GRID_W {
+            if gx == 0 || gz == 0 || gx == GRID_W - 1 || gz == GRID_H - 1 {
+                s.set_cell(gx, gz, CELL_WALL)
+            }
+            gx += 1
+        }
+        gz += 1
+    }
+
+    // Symmetrical gothic pillars depending on floor geometry
+    if floor == MAX_FLOOR {
+        // Boss Sanctum: 4 cathedral columns framing the altar
+        s.set_cell(4, 3, CELL_PILLAR)
+        s.set_cell(4, 7, CELL_PILLAR)
+        s.set_cell(8, 3, CELL_PILLAR)
+        s.set_cell(8, 7, CELL_PILLAR)
+    } else if floor % 2 == 1 {
+        s.set_cell(4, 3, CELL_PILLAR)
+        s.set_cell(4, 7, CELL_PILLAR)
+        s.set_cell(8, 3, CELL_PILLAR)
+        s.set_cell(8, 7, CELL_PILLAR)
+    } else {
+        s.set_cell(6, 3, CELL_PILLAR)
+        s.set_cell(6, 7, CELL_PILLAR)
+        s.set_cell(3, 5, CELL_PILLAR)
+        s.set_cell(9, 5, CELL_PILLAR)
+    }
+
+    // Wall sconces / flickering braziers
+    s.torches.push(senjin.math.IVec2.new(2, 1))
+    s.torches.push(senjin.math.IVec2.new(GRID_W - 3, 1))
+    s.torches.push(senjin.math.IVec2.new(2, GRID_H - 2))
+    s.torches.push(senjin.math.IVec2.new(GRID_W - 3, GRID_H - 2))
+
+    // Place hero at western entry
+    s.hx = 2
+    s.hz = GRID_H / 2
+
+    // Bloodline / Patron starting minions
+    if s.bloodline() is achra.builds.Bloodline.EzomyteNecro {
+        let _ = s.summon_ally_near(UnitKind.Thrall, s.hx, s.hz)
+    }
+    if s.patron() is achra.builds.Patron.Morrigan {
+        let _ = s.summon_ally_near(UnitKind.Thrall, s.hx, s.hz)
+    }
+
+    // Spawn floor encounter
+    if floor == MAX_FLOOR {
+        // Final Boss Malakar + 2 Elite Honor Guards + Hex-Priest
+        s.units.push(make_enemy(UnitKind.Malakar, EliteMod.None, floor, GRID_W - 3, GRID_H / 2))
+        s.units.push(make_enemy(UnitKind.Juggernaut, EliteMod.Armored, floor, GRID_W - 5, 3))
+        s.units.push(make_enemy(UnitKind.Pyromancer, EliteMod.Volatile, floor, GRID_W - 5, 7))
+        s.units.push(make_enemy(UnitKind.HexPriest, EliteMod.Hexer, floor, GRID_W - 2, 2))
+        s.push_log("FLOOR 7: MALAKAR, VOICE OF THE FIRST SIN!")
+    } else {
+        let enemy_count: i32 = 5 + floor.to_i32()
+        let elite_budget: i32 = if floor == 1 { 0 } else if floor <= 3 { 1 } else { 2 }
+        let spawned: i32 = 0
+        let tries: i32 = 0
+        while spawned < enemy_count && tries < 120 {
+            tries += 1
+            let ex = s.rng.range_i32(4, GRID_W - 2)
+            let ez = s.rng.range_i32(1, GRID_H - 2)
+            if !s.is_walkable(ex, ez) { continue }
+            if chebyshev(ex, ez, s.hx, s.hz) < 3 { continue }
+
+            let roll = s.rng.range_i32(0, 99)
+            let kind = if floor <= 2 {
+                if roll < 45 { UnitKind.Ghoul } else if roll < 75 { UnitKind.Archer } else { UnitKind.Zealot }
+            } else if floor <= 4 {
+                if roll < 30 { UnitKind.Construct } else if roll < 60 { UnitKind.Pyromancer } else if roll < 82 { UnitKind.Zealot } else { UnitKind.Archer }
+            } else {
+                if roll < 28 { UnitKind.Horror } else if roll < 52 { UnitKind.HexPriest } else if roll < 78 { UnitKind.Juggernaut } else { UnitKind.Pyromancer }
+            }
+
+            let elite = if elite_budget > 0 && spawned == 0 {
+                elite_budget -= 1
+                match s.rng.range_i32(0, 3) {
+                    0 => EliteMod.Armored,
+                    1 => EliteMod.Vampiric,
+                    2 => EliteMod.Volatile,
+                    _ => EliteMod.Hexer,
+                }
+            } else if elite_budget > 0 && spawned == 2 {
+                elite_budget -= 1
+                EliteMod.Volatile
+            } else {
+                EliteMod.None
+            }
+
+            s.units.push(make_enemy(kind, elite, floor, ex, ez))
+            spawned += 1
+        }
+        s.push_log("FLOOR $floor: ${biome_name(floor)} ($spawned FOES)")
+    }
+}
+
+priv fn AchraState.charge_prayers(mut s: AchraState, trig: achra.builds.TriggerKind) {
+    let p = s.patron()
+    let i: u32 = 0
+    while i < 3 {
+        let def = achra.builds.prayer_def(p, i)
+        if def.trigger == trig && s.prayer_chg[i.to_u64()] < def.cost {
+            s.prayer_chg[i.to_u64()] += 1
+        }
+        i += 1
+    }
+}
+
+priv fn AchraState.heal_hero(mut s: AchraState, amount: i32) {
+    if amount <= 0 || s.hero_hp <= 0 { return }
+    let before = s.hero_hp
+    s.hero_hp = senjin.math.clamp_i32(s.hero_hp + amount, 0, s.hero_max_hp)
+    let gained = s.hero_hp - before
+    if gained > 0 {
+        s.push_popup(s.hx, s.hz, "+$gained", senjin.color.rgb(104, 242, 148))
+    }
+}
+
+/// Core damage routine against a unit at index `uidx` with crit, Condemn amp, armor,
+/// Vampiric Arc leech, and recursive ON KILL chains (capped at depth 3).
+priv fn AchraState.damage_unit(
+    mut s: AchraState,
+    uidx: u64,
+    raw_dmg: i32,
+    is_magic: bool,
+    color: senjin.color.Color,
+    chain_depth: u32,
+) {
+    if uidx >= s.units.len() || s.units[uidx].hp <= 0 { return }
+    let u = s.units[uidx]
+
+    // Executioner's Zeal passive (+40% per rank vs <50% HP foes)
+    let dmg = raw_dmg
+    if !u.is_ally {
+        let exec_r = s.passive_rank(achra.builds.PassiveId.ExecutionersZeal).to_i32()
+        if exec_r > 0 && u.hp * 2 <= u.max_hp {
+            dmg = (dmg * (10 + exec_r * 4)) / 10
+        }
+        if u.condemn > 0 {
+            dmg = (dmg * 13) / 10
+        }
+    }
+
+    let crit = !u.is_ally && s.rng.range_i32(0, 99) < s.hero_crit
+    if crit {
+        dmg = (dmg * 16) / 10
+    }
+
+    let mitigated = if is_magic {
+        dmg - u.armor / 3
+    } else {
+        dmg - u.armor / 2
+    }
+    let final_dmg = if mitigated < 2 { 2 } else { mitigated }
+
+    u.hp -= final_dmg
+    u.flash_t = 0.22
+    s.units[uidx] = u
+
+    let txt = if crit { "$final_dmg!" } else { "$final_dmg" }
+    s.push_popup(u.gx, u.gz, txt, if crit { senjin.color.GOLD } else { color })
+
+    if is_magic && !u.is_ally {
+        let vamp = s.passive_rank(achra.builds.PassiveId.VampiricArc).to_i32()
+        if vamp > 0 {
+            s.heal_hero((final_dmg * vamp) / 5)
+        }
+    }
+
+    if u.hp <= 0 && !u.is_ally {
+        s.on_enemy_killed(u.gx, u.gz, u.max_hp, u.burn, u.elite, u.kind, chain_depth)
+    }
+}
+
+priv fn AchraState.on_enemy_killed(
+    mut s: AchraState,
+    dx: i32,
+    dz: i32,
+    dead_max_hp: i32,
+    dead_burn: i32,
+    dead_elite: EliteMod,
+    dead_kind: UnitKind,
+    chain_depth: u32,
+) {
+    s.kills += 1
+    s.set_stain(dx, dz, STAIN_BLOOD)
+    s.charge_prayers(achra.builds.TriggerKind.OnKill)
+
+    // Volatile Elite explodes on death (tactical hazard!)
+    if dead_elite is EliteMod.Volatile {
+        s.push_beam(BeamKind.ShockRing, dx, dz, dx, dz, 1, senjin.color.rgb(255, 118, 42), 0.34)
+        s.push_popup(dx, dz, "VOLATILE!", senjin.color.rgb(255, 132, 48))
+        if chebyshev(s.hx, s.hz, dx, dz) <= 1 {
+            s.damage_hero(16 + s.floor.to_i32() * 2, -1)
+        }
+    }
+
+    // Ogham Reaver: ON KILL +Bloodlust & heal
+    if s.bloodline() is achra.builds.Bloodline.OghamReaver {
+        s.bloodlust += 2
+        s.heal_hero(7)
+        s.push_log("KILL: REAVER +2 LUST & +7 HP")
+    }
+    if s.has_relic(achra.builds.RelicId.BloodforgedMail) {
+        s.heal_hero(5)
+    }
+
+    // Vaal Ashborn: Burning enemies spread Burn on death!
+    if s.bloodline() is achra.builds.Bloodline.VaalAshborn && dead_burn > 0 {
+        for i in 0..s.units.len() {
+            if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(s.units[i].gx, s.units[i].gz, dx, dz) <= 2 {
+                s.units[i].burn += 3
+            }
+        }
+    }
+
+    // Ezomyte Necro: ON KILL raise Bone Thrall
+    if s.bloodline() is achra.builds.Bloodline.EzomyteNecro {
+        let _ = s.summon_ally_near(UnitKind.Thrall, dx, dz)
+    }
+
+    // Passive: Blighted Corpses spawns Arcane Wisp
+    if s.passive_rank(achra.builds.PassiveId.BlightedCorpses) > 0 {
+        let _ = s.summon_ally_near(UnitKind.Wisp, dx, dz)
+    }
+
+    // Plaguecaller: CORPSE DETONATION (cascading Achra room-clear chain!)
+    if s.calling() is achra.builds.Calling.Plaguecaller && chain_depth < 3 {
+        let boom_dmg = (dead_max_hp * 45) / 100 + s.effective_wil() / 2
+        s.set_stain(dx, dz, STAIN_BLIGHT)
+        s.push_beam(BeamKind.ShockRing, dx, dz, dx, dz, 1, senjin.color.rgb(178, 92, 248), 0.32)
+        s.push_popup(dx, dz, "CORPSE BOOM!", senjin.color.rgb(206, 128, 255))
+        s.push_log("KILL: CORPSE BOOM ($boom_dmg)")
+        s.shake_t = 0.16
+        s.shake_mag = 2.6
+        for i in 0..s.units.len() {
+            if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(s.units[i].gx, s.units[i].gz, dx, dz) <= 1 {
+                s.damage_unit(i, boom_dmg, true, senjin.color.rgb(198, 104, 255), chain_depth + 1)
+            }
+        }
+    }
+
+    // Boss slain -> immediate Victory!
+    if dead_kind is UnitKind.Malakar {
+        s.phase = ScreenPhase.Victory
+        s.push_log("MALAKAR SLAIN! THE SANCTUM FALLS!")
+    }
+}
+
+priv fn AchraState.cast_chain_lightning(mut s: AchraState, jumps: i32, dmg: i32) {
+    let from_x = s.hx
+    let from_z = s.hz
+    let hit_mask: Vec<u64> = []
+    let j: i32 = 0
+    while j < jumps {
+        let best_i: i32 = -1
+        let best_d: i32 = 99
+        for i in 0..s.units.len() {
+            let u = s.units[i]
+            if u.is_ally || u.hp <= 0 { continue }
+            if hit_mask.contains(i) { continue }
+            let d = chebyshev(from_x, from_z, u.gx, u.gz)
+            if d < best_d && d <= 6 {
+                best_d = d
+                best_i = i.to_i32()
+            }
+        }
+        if best_i < 0 { break }
+        let idx = best_i.to_u64()
+        hit_mask.push(idx)
+        let tx = s.units[idx].gx
+        let tz = s.units[idx].gz
+        s.push_beam(BeamKind.Lightning, from_x, from_z, tx, tz, 0, senjin.color.rgb(112, 214, 255), 0.28)
+        s.damage_unit(idx, dmg, true, senjin.color.rgb(122, 224, 255), 0)
+        from_x = tx
+        from_z = tz
+        j += 1
+    }
+}
+
+priv fn AchraState.fire_on_step(mut s: AchraState) {
+    s.charge_prayers(achra.builds.TriggerKind.OnStep)
+
+    // Vaal Ashborn: ON STEP scorch adjacent foes
+    if s.bloodline() is achra.builds.Bloodline.VaalAshborn {
+        for i in 0..s.units.len() {
+            if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(s.hx, s.hz, s.units[i].gx, s.units[i].gz) <= 1 {
+                s.units[i].burn += 3
+                s.set_stain(s.units[i].gx, s.units[i].gz, STAIN_SCORCH)
+            }
+        }
+    }
+
+    // Stormweaver / Breach Tempo / Storm Vestments: ON STEP +Static
+    let gain_static = (s.calling() is achra.builds.Calling.Stormweaver) ||
+        s.passive_rank(achra.builds.PassiveId.BreachTempo) > 0 ||
+        s.has_relic(achra.builds.RelicId.StormcallerVest)
+    if gain_static {
+        s.static_chg += 1
+        if s.passive_rank(achra.builds.PassiveId.BreachTempo) > 0 {
+            s.zeal += 1
+        }
+        if s.static_chg >= 2 {
+            s.static_chg -= 2
+            s.cast_chain_lightning(3, 12 + s.effective_wil())
+            s.push_log("STEP: CHAIN LIGHTNING x3!")
+        }
+    }
+
+    // Aetheris Patron or Eye of the Breach: ON STEP Arc Spark
+    if s.patron() is achra.builds.Patron.Aetheris || s.has_relic(achra.builds.RelicId.EyeOfTheBreach) {
+        s.cast_chain_lightning(1, 10 + s.effective_wil())
+    }
+
+    // Passive: Seismic Step crushes adjacent foes on step
+    let seis = s.passive_rank(achra.builds.PassiveId.SeismicStep).to_i32()
+    if seis > 0 {
+        let hit = false
+        for i in 0..s.units.len() {
+            if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(s.hx, s.hz, s.units[i].gx, s.units[i].gz) <= 1 {
+                s.damage_unit(i, seis * (8 + s.effective_armor() / 2), false, senjin.color.rgb(232, 186, 86), 0)
+                hit = true
+            }
+        }
+        if hit {
+            s.push_beam(BeamKind.ShockRing, s.hx, s.hz, s.hx, s.hz, 1, senjin.color.rgb(228, 184, 82), 0.25)
+        }
+    }
+}
+
+priv fn AchraState.fire_on_wait_once(mut s: AchraState) {
+    // Karui Monolith: ON WAIT +8 Ward & Armor Slam adjacent foes!
+    if s.bloodline() is achra.builds.Bloodline.KaruiMonolith {
+        s.hero_ward += 8
+        let slam = s.effective_armor() + 6
+        let hit = false
+        for i in 0..s.units.len() {
+            if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(s.hx, s.hz, s.units[i].gx, s.units[i].gz) <= 2 {
+                s.damage_unit(i, slam, false, senjin.color.rgb(236, 198, 96), 0)
+                hit = true
+            }
+        }
+        if hit {
+            s.push_beam(BeamKind.ShockRing, s.hx, s.hz, s.hx, s.hz, 2, senjin.color.GOLD, 0.28)
+            s.push_log("WAIT: MONOLITH SLAM ($slam) +8 WARD")
+        } else {
+            s.push_popup(s.hx, s.hz, "WARD +8", senjin.color.rgb(192, 206, 238))
+        }
+    }
+
+    // Stormweaver: ON WAIT charge Static -> Chain Lightning!
+    if s.calling() is achra.builds.Calling.Stormweaver {
+        s.static_chg += 1
+        if s.static_chg >= 2 {
+            s.static_chg -= 2
+            s.cast_chain_lightning(3, 14 + s.effective_wil())
+            s.push_log("WAIT: STORM CONDUIT x3!")
+        } else {
+            s.push_popup(s.hx, s.hz, "STATIC ${s.static_chg}", senjin.color.rgb(112, 214, 255))
+        }
+    }
+
+    // Morrigan Patron / Gravewarden Staff: ON WAIT heals all minions & grants Zeal
+    if s.patron() is achra.builds.Patron.Morrigan || s.has_relic(achra.builds.RelicId.GravewardenStaff) {
+        let healed = false
+        for i in 0..s.units.len() {
+            if s.units[i].is_ally && s.units[i].hp > 0 {
+                s.units[i].hp = senjin.math.clamp_i32(s.units[i].hp + 10, 0, s.units[i].max_hp)
+                healed = true
+            }
+        }
+        if healed {
+            s.push_popup(s.hx, s.hz, "ARMY +10", senjin.color.rgb(98, 242, 152))
+        }
+    }
+
+    // Relics with WAIT keyword
+    if s.has_relic(achra.builds.RelicId.PlateOfStillness) {
+        s.hero_ward += 6
+    }
+    if s.has_relic(achra.builds.RelicId.VokhsPendulum) {
+        s.poise += 3
+        s.charge_prayers(achra.builds.TriggerKind.OnWait)
+    }
+
+    // Passive: Pyre Stillness ignites every enemy on Wait!
+    let pyre = s.passive_rank(achra.builds.PassiveId.PyreStillness).to_i32()
+    if pyre > 0 {
+        for i in 0..s.units.len() {
+            if !s.units[i].is_ally && s.units[i].hp > 0 {
+                s.units[i].burn += 3 * pyre
+                s.set_stain(s.units[i].gx, s.units[i].gz, STAIN_SCORCH)
+            }
+        }
+        s.push_beam(BeamKind.ShockRing, s.hx, s.hz, s.hx, s.hz, 3, senjin.color.rgb(255, 134, 46), 0.3)
+        s.push_log("WAIT: PYRE STILLNESS IGNITES ALL!")
+    }
+
+    // Passive: Sanguine Tide bleeds nearby foes & heals hero
+    let sang = s.passive_rank(achra.builds.PassiveId.SanguineTide).to_i32()
+    if sang > 0 {
+        s.heal_hero(5 * sang)
+        for i in 0..s.units.len() {
+            if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(s.hx, s.hz, s.units[i].gx, s.units[i].gz) <= 2 {
+                s.units[i].bleed += 3 * sang
+            }
+        }
+    }
+}
+
+priv fn AchraState.fire_on_wait(mut s: AchraState) {
+    s.charge_prayers(achra.builds.TriggerKind.OnWait)
+    s.hero_ward += 3
+    if s.patron() is achra.builds.Patron.Vokh {
+        s.poise += 2
+        s.push_popup(s.hx, s.hz, "VOKH 2X!", senjin.color.GOLD)
+        s.fire_on_wait_once()
+        s.fire_on_wait_once()
+    } else {
+        s.fire_on_wait_once()
+    }
+}
+
+priv fn AchraState.hero_attack_target(mut s: AchraState, uidx: u64) {
+    if uidx >= s.units.len() || s.units[uidx].hp <= 0 || s.units[uidx].is_ally { return }
+    let tx = s.units[uidx].gx
+    let tz = s.units[uidx].gz
+
+    s.charge_prayers(achra.builds.TriggerKind.OnAttack)
+
+    let is_magic = s.calling() is achra.builds.Calling.Stormweaver || s.calling() is achra.builds.Calling.Plaguecaller
+    let base_dmg = if is_magic { s.effective_wil() + 8 } else { s.effective_atk() }
+
+    // Visual attack beam / slash
+    let bkind = match s.calling() {
+        achra.builds.Calling.Templar => BeamKind.SlashFlash,
+        achra.builds.Calling.Stormweaver => BeamKind.Lightning,
+        achra.builds.Calling.Bloodhunter => BeamKind.BloodBolt,
+        achra.builds.Calling.Plaguecaller => BeamKind.BloodBolt,
+    }
+    let bcol = achra.builds.calling_color(s.calling())
+    s.push_beam(bkind, s.hx, s.hz, tx, tz, 0, bcol, 0.24)
+
+    // Pre-hit status applications from build & relics
+    if s.calling() is achra.builds.Calling.Bloodhunter || s.has_relic(achra.builds.RelicId.RedbladeEdge) {
+        s.units[uidx].bleed += 3
+    }
+    if s.bloodline() is achra.builds.Bloodline.VaalAshborn || s.patron() is achra.builds.Patron.Solaris || s.has_relic(achra.builds.RelicId.CinderCenser) {
+        s.units[uidx].burn += 3
+    }
+    if s.calling() is achra.builds.Calling.Templar {
+        s.units[uidx].condemn += 2
+    }
+
+    // Conductive Blood: attacking a bleeding enemy triggers Chain Lightning!
+    let cond_r = s.passive_rank(achra.builds.PassiveId.ConductiveBlood).to_i32()
+    let had_bleed = s.units[uidx].bleed > 0
+
+    s.damage_unit(uidx, base_dmg, is_magic, bcol, 0)
+
+    if cond_r > 0 && had_bleed {
+        s.cast_chain_lightning(2 + cond_r, 10 + s.effective_wil())
+        s.push_log("ATK: CONDUCTIVE BLOOD ARC!")
+    }
+}
+
+priv fn AchraState.damage_hero(mut s: AchraState, raw_dmg: i32, attacker_idx: i32) {
+    if raw_dmg <= 0 || !(s.phase is ScreenPhase.Playing) { return }
+    let arm = s.effective_armor()
+    let reduced = raw_dmg - (arm / 3)
+    let dmg = if reduced < 2 { 2 } else { reduced }
+
+    s.hero_flash_t = 0.22
+    s.shake_t = 0.16
+    s.shake_mag = 2.8
+    s.charge_prayers(achra.builds.TriggerKind.OnHitTaken)
+
+    // Absorb into Ward first!
+    let rem = dmg
+    if s.hero_ward > 0 {
+        let absorb = if s.hero_ward >= rem { rem } else { s.hero_ward }
+        s.hero_ward -= absorb
+        rem -= absorb
+    }
+    if rem > 0 {
+        s.hero_hp -= rem
+        s.push_popup(s.hx, s.hz, "-$rem", senjin.color.rgb(248, 62, 74))
+    } else {
+        s.push_popup(s.hx, s.hz, "WARDED!", senjin.color.rgb(172, 204, 248))
+    }
+
+    // ON HIT TAKEN retaliation triggers!
+    if s.calling() is achra.builds.Calling.Templar {
+        let ret = 10 + s.effective_armor()
+        s.push_beam(BeamKind.ShockRing, s.hx, s.hz, s.hx, s.hz, 1, senjin.color.rgb(252, 214, 96), 0.28)
+        for i in 0..s.units.len() {
+            if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(s.hx, s.hz, s.units[i].gx, s.units[i].gz) <= 1 {
+                s.units[i].condemn += 2
+                s.damage_unit(i, ret, false, senjin.color.GOLD, 0)
+            }
+        }
+        s.push_log("HIT: TEMPLAR RETALIATION ($ret)!")
+    }
+
+    if s.reflect_ticks > 0 && attacker_idx >= 0 && attacker_idx.to_u64() < s.units.len() {
+        s.damage_unit(attacker_idx.to_u64(), (dmg * 3) / 2 + s.effective_armor(), false, senjin.color.GOLD, 0)
+    }
+
+    if s.has_relic(achra.builds.RelicId.ShroudOfAsh) && attacker_idx >= 0 && attacker_idx.to_u64() < s.units.len() {
+        s.units[attacker_idx.to_u64()].burn += 4
+    }
+
+    let martyr = s.passive_rank(achra.builds.PassiveId.MartyrsThorns).to_i32()
+    if martyr > 0 {
+        s.heal_hero(6 * martyr)
+        s.poise += 2 * martyr
+        if attacker_idx >= 0 && attacker_idx.to_u64() < s.units.len() {
+            s.damage_unit(attacker_idx.to_u64(), 10 * martyr, false, senjin.color.rgb(232, 198, 92), 0)
+        }
+    }
+
+    if s.hero_hp <= 0 {
+        s.hero_hp = 0
+        s.phase = ScreenPhase.Defeat
+        s.push_log("YOU PERISHED ON FLOOR ${s.floor}...")
+    }
+}
+
+/// Invokes Patron Prayer 0, 1, or 2 if fully charged!
+pub fn AchraState.invoke_prayer(mut s: AchraState, slot: u32) -> bool {
+    if slot >= 3 || !(s.phase is ScreenPhase.Playing) { return false }
+    let p = s.patron()
+    let def = achra.builds.prayer_def(p, slot)
+    if s.prayer_chg[slot.to_u64()] < def.cost { return false }
+    s.prayer_chg[slot.to_u64()] = 0
+
+    let wil = s.effective_wil()
+    let arm = s.effective_armor()
+    s.push_log("PRAYER: ${achra.builds.prayer_name(p, slot)}!")
+
+    match p {
+        achra.builds.Patron.Solaris => match slot {
+            0 => {
+                // Solar Smite: sunbeam highest-HP enemy
+                let best_i: i32 = -1
+                let best_hp: i32 = -1
+                for i in 0..s.units.len() {
+                    if !s.units[i].is_ally && s.units[i].hp > best_hp {
+                        best_hp = s.units[i].hp
+                        best_i = i.to_i32()
+                    }
+                }
+                if best_i >= 0 {
+                    let u = s.units[best_i.to_u64()]
+                    s.units[best_i.to_u64()].burn += 6
+                    s.push_beam(BeamKind.FireBeam, u.gx, 0, u.gx, u.gz, 0, senjin.color.rgb(255, 196, 72), 0.36)
+                    s.damage_unit(best_i.to_u64(), 32 + wil * 2, true, senjin.color.rgb(255, 178, 54), 0)
+                }
+            },
+            1 => {
+                // Pyre Ring: ignite range 2
+                s.push_beam(BeamKind.ShockRing, s.hx, s.hz, s.hx, s.hz, 2, senjin.color.rgb(255, 128, 42), 0.36)
+                for i in 0..s.units.len() {
+                    if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(s.hx, s.hz, s.units[i].gx, s.units[i].gz) <= 2 {
+                        s.units[i].burn += 5
+                        s.set_stain(s.units[i].gx, s.units[i].gz, STAIN_SCORCH)
+                        s.damage_unit(i, 22 + wil * 2, true, senjin.color.rgb(255, 146, 48), 0)
+                    }
+                }
+            },
+            _ => {
+                // Aegis of Dawn
+                s.heal_hero((s.hero_max_hp * 45) / 100)
+                s.hero_ward += 28
+                s.push_beam(BeamKind.ShockRing, s.hx, s.hz, s.hx, s.hz, 1, senjin.color.GOLD, 0.36)
+            },
+        },
+        achra.builds.Patron.Morrigan => match slot {
+            0 => {
+                let _ = s.summon_ally_near(UnitKind.Thrall, s.hx, s.hz)
+                let _ = s.summon_ally_near(UnitKind.Thrall, s.hx, s.hz)
+            },
+            1 => {
+                // Blood Harvest: drain every enemy
+                let total_heal: i32 = 0
+                for i in 0..s.units.len() {
+                    if !s.units[i].is_ally && s.units[i].hp > 0 {
+                        s.push_beam(BeamKind.BloodBolt, s.units[i].gx, s.units[i].gz, s.hx, s.hz, 0, senjin.color.rgb(228, 46, 68), 0.32)
+                        s.damage_unit(i, 16 + wil, true, senjin.color.rgb(236, 62, 82), 0)
+                        total_heal += 6
+                    }
+                }
+                s.heal_hero(total_heal)
+            },
+            _ => {
+                // Soul Detonate: massive 3-radius blast on nearest foe
+                let target_i = s.nearest_enemy_idx()
+                if target_i >= 0 {
+                    let cx = s.units[target_i.to_u64()].gx
+                    let cz = s.units[target_i.to_u64()].gz
+                    s.push_beam(BeamKind.ShockRing, cx, cz, cx, cz, 3, senjin.color.rgb(98, 242, 152), 0.38)
+                    for i in 0..s.units.len() {
+                        if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(cx, cz, s.units[i].gx, s.units[i].gz) <= 3 {
+                            s.damage_unit(i, 36 + wil * 2, true, senjin.color.rgb(112, 248, 168), 0)
+                        }
+                    }
+                }
+            },
+        },
+        achra.builds.Patron.Vokh => match slot {
+            0 => {
+                s.hero_ward += 24
+                s.poise += 4
+                s.reflect_ticks = 3
+                s.push_popup(s.hx, s.hz, "BASTION!", senjin.color.GOLD)
+            },
+            1 => {
+                // Shatter Earth: seismic stun + armor crush
+                s.push_beam(BeamKind.ShockRing, s.hx, s.hz, s.hx, s.hz, 2, senjin.color.rgb(218, 186, 98), 0.36)
+                for i in 0..s.units.len() {
+                    if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(s.hx, s.hz, s.units[i].gx, s.units[i].gz) <= 2 {
+                        s.units[i].stun = 2
+                        s.damage_unit(i, 16 + arm * 2, false, senjin.color.GOLD, 0)
+                    }
+                }
+            },
+            _ => {
+                // Colossus Wrath: hits EVERY enemy in the room!
+                let col_dmg = arm * 3 + s.poise * 2
+                s.push_beam(BeamKind.ShockRing, s.hx, s.hz, s.hx, s.hz, 5, senjin.color.GOLD, 0.42)
+                s.shake_t = 0.25
+                s.shake_mag = 3.8
+                for i in 0..s.units.len() {
+                    if !s.units[i].is_ally && s.units[i].hp > 0 {
+                        s.damage_unit(i, col_dmg, false, senjin.color.GOLD, 0)
+                    }
+                }
+            },
+        },
+        achra.builds.Patron.Aetheris => match slot {
+            0 => {
+                // Breach Blink: teleport beside farthest enemy & shock nova
+                let far_i: i32 = -1
+                let far_d: i32 = -1
+                for i in 0..s.units.len() {
+                    if !s.units[i].is_ally && s.units[i].hp > 0 {
+                        let d = chebyshev(s.hx, s.hz, s.units[i].gx, s.units[i].gz)
+                        if d > far_d {
+                            far_d = d
+                            far_i = i.to_i32()
+                        }
+                    }
+                }
+                if far_i >= 0 {
+                    let tx = s.units[far_i.to_u64()].gx
+                    let tz = s.units[far_i.to_u64()].gz
+                    let ox = s.hx
+                    let oz = s.hz
+                    let dz: i32 = -1
+                    let moved = false
+                    while dz <= 1 && !moved {
+                        let dx: i32 = -1
+                        while dx <= 1 && !moved {
+                            if s.is_walkable(tx + dx, tz + dz) {
+                                s.hx = tx + dx
+                                s.hz = tz + dz
+                                moved = true
+                            }
+                            dx += 1
+                        }
+                        dz += 1
+                    }
+                    s.push_beam(BeamKind.Lightning, ox, oz, s.hx, s.hz, 0, senjin.color.rgb(198, 122, 255), 0.34)
+                    s.push_beam(BeamKind.ShockRing, s.hx, s.hz, s.hx, s.hz, 2, senjin.color.rgb(198, 122, 255), 0.34)
+                    for i in 0..s.units.len() {
+                        if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(s.hx, s.hz, s.units[i].gx, s.units[i].gz) <= 2 {
+                            s.damage_unit(i, 20 + wil * 2, true, senjin.color.rgb(208, 138, 255), 0)
+                        }
+                    }
+                }
+            },
+            1 => {
+                s.cast_chain_lightning(5, 18 + wil * 2)
+            },
+            _ => {
+                s.time_freeze_ticks = 3
+                s.push_popup(s.hx, s.hz, "TIME FREEZE!", senjin.color.rgb(186, 126, 255))
+                s.push_beam(BeamKind.ShockRing, s.hx, s.hz, s.hx, s.hz, 4, senjin.color.rgb(174, 118, 255), 0.42)
+            },
+        },
+    }
+
+    // ON PRAYER passive & relic triggers
+    let nova_r = s.passive_rank(achra.builds.PassiveId.AshenNova).to_i32()
+    if nova_r > 0 {
+        s.push_beam(BeamKind.ShockRing, s.hx, s.hz, s.hx, s.hz, 2, senjin.color.rgb(255, 152, 54), 0.32)
+        for i in 0..s.units.len() {
+            if !s.units[i].is_ally && s.units[i].hp > 0 && chebyshev(s.hx, s.hz, s.units[i].gx, s.units[i].gz) <= 2 {
+                s.damage_unit(i, 16 * nova_r + wil, true, senjin.color.rgb(255, 166, 62), 0)
+            }
+        }
+    }
+    if s.has_relic(achra.builds.RelicId.SolarSignet) {
+        s.hero_ward += 15
+        s.zeal += 3
+    }
+
+    s.check_floor_clear()
+    true
+}
+
+priv fn AchraState.nearest_enemy_idx(s: AchraState) -> i32 {
+    let best_i: i32 = -1
+    let best_d: i32 = 999
+    for i in 0..s.units.len() {
+        let u = s.units[i]
+        if u.is_ally || u.hp <= 0 { continue }
+        let d = chebyshev(s.hx, s.hz, u.gx, u.gz)
+        if d < best_d {
+            best_d = d
+            best_i = i.to_i32()
+        }
+    }
+    best_i
+}
+
+priv fn AchraState.check_floor_clear(mut s: AchraState) {
+    if !(s.phase is ScreenPhase.Playing) { return }
+    if !s.rift_open && s.alive_enemies() == 0 {
+        s.rift_open = true
+        s.set_cell(s.rift_x, s.rift_z, CELL_RIFT)
+        s.push_beam(BeamKind.ShockRing, s.rift_x, s.rift_z, s.rift_x, s.rift_z, 2, senjin.color.GOLD, 0.45)
+        s.push_log("FLOOR CLEARED! ENTER THE VAAL RIFT!")
+
+        // Spawn a collectible floor Relic Pedestal in the chamber center
+        let rx = GRID_W / 2
+        let rz = GRID_H / 2
+        if s.cell_at(rx, rz) == CELL_FLOOR {
+            s.floor_drop = FloorRelicDrop {
+                active: true
+                gx: rx
+                gz: rz
+                relic: achra.builds.relic_from_idx(s.rng.range_i32(0, 11).to_u32())
+            }
+        }
+    }
+}
+
+pub fn AchraState.equip_relic(mut s: AchraState, r: achra.builds.RelicId) {
+    if r is achra.builds.RelicId.None { return }
+    match achra.builds.relic_slot(r) {
+        achra.builds.RelicSlot.Weapon => s.relic_weapon = r,
+        achra.builds.RelicSlot.Armor => s.relic_armor = r,
+        achra.builds.RelicSlot.Talisman => s.relic_talisman = r,
+    }
+    // Immediate stat bonus on equip
+    match r {
+        achra.builds.RelicId.RedbladeEdge => s.hero_atk += 8,
+        achra.builds.RelicId.CinderCenser => s.hero_wil += 8,
+        achra.builds.RelicId.IronOathMaul => { s.hero_atk += 10; s.hero_armor += 6 },
+        achra.builds.RelicId.GravewardenStaff => s.hero_wil += 8,
+        achra.builds.RelicId.PlateOfStillness => s.hero_armor += 12,
+        achra.builds.RelicId.ShroudOfAsh => s.hero_armor += 6,
+        achra.builds.RelicId.BloodforgedMail => { s.hero_max_hp += 28; s.heal_hero(28) },
+        achra.builds.RelicId.StormcallerVest => s.hero_wil += 8,
+        achra.builds.RelicId.EyeOfTheBreach => s.hero_crit += 25,
+        achra.builds.RelicId.HollowIdol => s.hero_wil += 12,
+        _ => {},
+    }
+    s.push_log("EQUIPPED: ${achra.builds.relic_name(r)}!")
+}
+
+priv fn AchraState.enter_rift(mut s: AchraState) {
+    if s.floor >= MAX_FLOOR {
+        s.phase = ScreenPhase.Victory
+        return
+    }
+    // Roll 3 distinct passive draft choices for between-floor Glory upgrade
+    s.reward_passives.clear()
+    let tries: i32 = 0
+    while s.reward_passives.len() < 3 && tries < 40 {
+        tries += 1
+        let cand = achra.builds.passive_from_idx(s.rng.range_i32(0, 11).to_u32())
+        let dup = false
+        for existing in s.reward_passives {
+            if existing == cand { dup = true }
+        }
+        if !dup {
+            s.reward_passives.push(cand)
+        }
+    }
+    s.reward_relic = achra.builds.relic_from_idx(s.rng.range_i32(0, 11).to_u32())
+    s.reward_hover = -1
+    s.phase = ScreenPhase.FloorReward
+}
+
+pub fn AchraState.pick_floor_reward(mut s: AchraState, idx: u32) {
+    if !(s.phase is ScreenPhase.FloorReward) || idx.to_u64() >= s.reward_passives.len() { return }
+    let chosen = s.reward_passives[idx.to_u64()]
+    let p_idx: u64 = match chosen {
+        achra.builds.PassiveId.ConductiveBlood => 0,
+        achra.builds.PassiveId.PyreStillness => 1,
+        achra.builds.PassiveId.MartyrsThorns => 2,
+        achra.builds.PassiveId.BlightedCorpses => 3,
+        achra.builds.PassiveId.ExecutionersZeal => 4,
+        achra.builds.PassiveId.WardensAegis => 5,
+        achra.builds.PassiveId.VampiricArc => 6,
+        achra.builds.PassiveId.SeismicStep => 7,
+        achra.builds.PassiveId.AshenNova => 8,
+        achra.builds.PassiveId.BoneCarapace => 9,
+        achra.builds.PassiveId.BreachTempo => 10,
+        achra.builds.PassiveId.SanguineTide => 11,
+    }
+    s.passive_ranks[p_idx] += 1
+    // Immediate passive stat hooks
+    if chosen is achra.builds.PassiveId.WardensAegis {
+        s.hero_armor += 5
+    } else if chosen is achra.builds.PassiveId.BoneCarapace {
+        s.hero_max_hp += 22
+        s.hero_hp += 22
+    }
+    // Between-floor sanctuary recovery (+35% Max HP)
+    s.heal_hero((s.hero_max_hp * 35) / 100)
+    s.phase = ScreenPhase.Playing
+    let next_f = s.floor + 1
+    s.generate_floor(next_f)
+}
+
+priv fn step_sign(d: i32) -> i32 {
+    if d > 0 { 1 } else if d < 0 { -1 } else { 0 }
+}
+
+priv fn AchraState.resolve_world_turn(mut s: AchraState) {
+    if !(s.phase is ScreenPhase.Playing) { return }
+    s.turn += 1
+    if s.reflect_ticks > 0 { s.reflect_ticks -= 1 }
+
+    // Pick up floor relic pedestal if hero stepped onto it
+    if s.floor_drop.active && s.hx == s.floor_drop.gx && s.hz == s.floor_drop.gz {
+        let rel = s.floor_drop.relic
+        s.floor_drop.active = false
+        s.equip_relic(rel)
+        s.push_popup(s.hx, s.hz, achra.builds.relic_name(rel), senjin.color.GOLD)
+    }
+
+    // Enter Rift Gate if open and hero stepped onto it
+    if s.rift_open && s.hx == s.rift_x && s.hz == s.rift_z {
+        s.enter_rift()
+        return
+    }
+
+    // 1. Allied Summons Act!
+    for i in 0..s.units.len() {
+        let u = s.units[i]
+        if !u.is_ally || u.hp <= 0 { continue }
+        // Find nearest enemy to this ally
+        let best_e: i32 = -1
+        let best_d: i32 = 99
+        for ei in 0..s.units.len() {
+            let e = s.units[ei]
+            if e.is_ally || e.hp <= 0 { continue }
+            let d = chebyshev(u.gx, u.gz, e.gx, e.gz)
+            if d < best_d {
+                best_d = d
+                best_e = ei.to_i32()
+            }
+        }
+        if best_e >= 0 {
+            let e = s.units[best_e.to_u64()]
+            let rng_u = unit_range(u.kind)
+            if best_d <= rng_u {
+                let bcol = if u.kind is UnitKind.Wisp { senjin.color.CYAN } else { senjin.color.rgb(122, 242, 168) }
+                s.push_beam(if u.kind is UnitKind.Wisp { BeamKind.Lightning } else { BeamKind.SlashFlash }, u.gx, u.gz, e.gx, e.gz, 0, bcol, 0.22)
+                s.damage_unit(best_e.to_u64(), u.atk, u.kind is UnitKind.Wisp, bcol, 0)
+            } else {
+                let sx = step_sign(e.gx - u.gx)
+                let sz = step_sign(e.gz - u.gz)
+                if s.is_walkable(u.gx + sx, u.gz + sz) {
+                    s.units[i].gx += sx
+                    s.units[i].gz += sz
+                } else if sx != 0 && s.is_walkable(u.gx + sx, u.gz) {
+                    s.units[i].gx += sx
+                } else if sz != 0 && s.is_walkable(u.gx, u.gz + sz) {
+                    s.units[i].gz += sz
+                }
+            }
+        }
+    }
+
+    // 2. Time Freeze check (Aetheris Prayer III)
+    if s.time_freeze_ticks > 0 {
+        s.time_freeze_ticks -= 1
+        s.check_floor_clear()
+        return
+    }
+
+    // 3. Enemies Tick DoTs & Act!
+    for i in 0..s.units.len() {
+        if !(s.phase is ScreenPhase.Playing) { break }
+        if s.units[i].is_ally || s.units[i].hp <= 0 { continue }
+
+        // Burn DoT ticks before action
+        if s.units[i].burn > 0 {
+            let bdmg = s.units[i].burn * 2
+            s.units[i].burn -= 1
+            if s.patron() is achra.builds.Patron.Solaris {
+                s.zeal += 1
+            }
+            s.damage_unit(i, bdmg, true, senjin.color.rgb(255, 138, 42), 0)
+            if i >= s.units.len() || s.units[i].hp <= 0 { continue }
+        }
+
+        // Stun skips enemy action
+        if s.units[i].stun > 0 {
+            s.units[i].stun -= 1
+            s.push_popup(s.units[i].gx, s.units[i].gz, "STUN", senjin.color.GOLD)
+            continue
+        }
+
+        let u = s.units[i]
+
+        // Execute telegraphed Boss/Juggernaut AoE slam if primed!
+        if u.telegraph > 0 {
+            s.units[i].telegraph = 0
+            let rad: i32 = if u.kind is UnitKind.Malakar { 2 } else { 1 }
+            s.push_beam(BeamKind.ShockRing, u.tele_x, u.tele_z, u.tele_x, u.tele_z, rad, senjin.color.rgb(242, 54, 62), 0.38)
+            s.set_stain(u.tele_x, u.tele_z, STAIN_SCORCH)
+            s.shake_t = 0.24
+            s.shake_mag = 3.5
+            if chebyshev(s.hx, s.hz, u.tele_x, u.tele_z) <= rad {
+                s.damage_hero((u.atk * 15) / 10, i.to_i32())
+            }
+            continue
+        }
+
+        // Choose target: adjacent ally summon OR hero
+        let target_ally: i32 = -1
+        for ai in 0..s.units.len() {
+            if s.units[ai].is_ally && s.units[ai].hp > 0 && chebyshev(u.gx, u.gz, s.units[ai].gx, s.units[ai].gz) <= 1 {
+                target_ally = ai.to_i32()
+                break
+            }
+        }
+
+        let dist_hero = chebyshev(u.gx, u.gz, s.hx, s.hz)
+        let erng = unit_range(u.kind)
+
+        // Malakar Boss or Juggernaut telegraphs heavy slam every 3rd turn
+        if (u.kind is UnitKind.Malakar || u.kind is UnitKind.Juggernaut) && dist_hero <= 4 && (s.turn + i.to_u32()) % 3 == 0 {
+            s.units[i].telegraph = 1
+            s.units[i].tele_x = s.hx
+            s.units[i].tele_z = s.hz
+            s.push_popup(u.gx, u.gz, "SLAM!", senjin.color.rgb(255, 78, 72))
+            continue
+        }
+
+        // Hex-Priest heals injured ally if one exists
+        if u.kind is UnitKind.HexPriest && s.turn % 2 == 0 {
+            let heal_i: i32 = -1
+            for hi in 0..s.units.len() {
+                if !s.units[hi].is_ally && s.units[hi].hp > 0 && s.units[hi].hp < s.units[hi].max_hp {
+                    heal_i = hi.to_i32()
+                    break
+                }
+            }
+            if heal_i >= 0 {
+                let amt = 14 + s.floor.to_i32() * 3
+                s.units[heal_i.to_u64()].hp = senjin.math.clamp_i32(s.units[heal_i.to_u64()].hp + amt, 0, s.units[heal_i.to_u64()].max_hp)
+                s.push_beam(BeamKind.BloodBolt, u.gx, u.gz, s.units[heal_i.to_u64()].gx, s.units[heal_i.to_u64()].gz, 0, senjin.color.rgb(92, 238, 148), 0.28)
+                s.push_popup(s.units[heal_i.to_u64()].gx, s.units[heal_i.to_u64()].gz, "+$amt", senjin.color.rgb(92, 238, 148))
+                continue
+            }
+        }
+
+        if target_ally >= 0 {
+            let ai = target_ally.to_u64()
+            s.units[ai].hp -= u.atk
+            s.units[ai].flash_t = 0.2
+            s.push_popup(s.units[ai].gx, s.units[ai].gz, "-${u.atk}", senjin.color.rgb(236, 98, 98))
+        } else if dist_hero <= erng {
+            // Attack Hero!
+            if erng > 1 {
+                let col = if u.kind is UnitKind.Pyromancer { senjin.color.rgb(255, 134, 42) } else { senjin.color.rgb(218, 92, 238) }
+                s.push_beam(BeamKind.BloodBolt, u.gx, u.gz, s.hx, s.hz, 0, col, 0.24)
+            }
+            if u.elite is EliteMod.Vampiric {
+                s.units[i].hp = senjin.math.clamp_i32(s.units[i].hp + 8, 0, u.max_hp)
+            }
+            if u.elite is EliteMod.Hexer {
+                s.hero_ward = 0
+            }
+            s.damage_hero(u.atk, i.to_i32())
+        } else {
+            // Move 1 tile toward hero (triggers Bleed when moving!)
+            let sx = step_sign(s.hx - u.gx)
+            let sz = step_sign(s.hz - u.gz)
+            let moved = false
+            if s.is_walkable(u.gx + sx, u.gz + sz) {
+                s.units[i].gx += sx
+                s.units[i].gz += sz
+                moved = true
+            } else if sx != 0 && s.is_walkable(u.gx + sx, u.gz) {
+                s.units[i].gx += sx
+                moved = true
+            } else if sz != 0 && s.is_walkable(u.gx, u.gz + sz) {
+                s.units[i].gz += sz
+                moved = true
+            }
+            if moved && s.units[i].bleed > 0 {
+                let b_dmg = s.units[i].bleed * 3
+                s.units[i].bleed -= 1
+                s.set_stain(s.units[i].gx, s.units[i].gz, STAIN_BLOOD)
+                s.damage_unit(i, b_dmg, false, senjin.color.rgb(232, 46, 62), 0)
+            }
+        }
+    }
+
+    // Prune dead units cleanly
+    let alive: Vec<Unit> = []
+    for u in s.units {
+        if u.hp > 0 { alive.push(u) }
+    }
+    s.units = alive
+    s.hover_unit = -1
+
+    s.check_floor_clear()
+}
+
+/// Player Action: Wait 1 tick (`Space` / `RMB` / click self) — triggers `ON WAIT` keywords!
+pub fn AchraState.action_wait(mut s: AchraState) {
+    if !(s.phase is ScreenPhase.Playing) { return }
+    s.fire_on_wait()
+    s.resolve_world_turn()
+}
+
+/// Player Action: Step/Bump in `(dx, dz)` (`-1..=1`).
+pub fn AchraState.action_step(mut s: AchraState, dx: i32, dz: i32) {
+    if !(s.phase is ScreenPhase.Playing) { return }
+    if dx == 0 && dz == 0 {
+        s.action_wait()
+        return
+    }
+    let nx = s.hx + dx
+    let nz = s.hz + dz
+    let uidx = s.unit_at(nx, nz)
+    if uidx >= 0 {
+        if !s.units[uidx.to_u64()].is_ally {
+            s.hero_attack_target(uidx.to_u64())
+            s.resolve_world_turn()
+            return
+        } else {
+            // Swap positions with friendly minion!
+            let ux = s.units[uidx.to_u64()].gx
+            let uz = s.units[uidx.to_u64()].gz
+            s.units[uidx.to_u64()].gx = s.hx
+            s.units[uidx.to_u64()].gz = s.hz
+            s.hx = ux
+            s.hz = uz
+            s.fire_on_step()
+            s.resolve_world_turn()
+            return
+        }
+    }
+    let c = s.cell_at(nx, nz)
+    if c == CELL_FLOOR || c == CELL_RIFT {
+        s.hx = nx
+        s.hz = nz
+        s.fire_on_step()
+        s.resolve_world_turn()
+    }
+}
+
+/// Player Action: Click/Target a specific grid tile (step if adjacent, attack if enemy in range, else auto-step toward it).
+pub fn AchraState.action_click_tile(mut s: AchraState, gx: i32, gz: i32) {
+    if !(s.phase is ScreenPhase.Playing) || !s.in_bounds(gx, gz) { return }
+    if gx == s.hx && gz == s.hz {
+        s.action_wait()
+        return
+    }
+    let dist = chebyshev(s.hx, s.hz, gx, gz)
+    let uidx = s.unit_at(gx, gz)
+    if uidx >= 0 && !s.units[uidx.to_u64()].is_ally && dist <= s.attack_range() {
+        s.hero_attack_target(uidx.to_u64())
+        s.resolve_world_turn()
+        return
+    }
+    if dist == 1 {
+        s.action_step(gx - s.hx, gz - s.hz)
+        return
+    }
+    // Step 1 tile toward clicked tile
+    let sx = step_sign(gx - s.hx)
+    let sz = step_sign(gz - s.hz)
+    if s.is_walkable(s.hx + sx, s.hz + sz) || s.cell_at(s.hx + sx, s.hz + sz) == CELL_RIFT {
+        s.action_step(sx, sz)
+    } else if sx != 0 && s.is_walkable(s.hx + sx, s.hz) {
+        s.action_step(sx, 0)
+    } else if sz != 0 && s.is_walkable(s.hx, s.hz + sz) {
+        s.action_step(0, sz)
+    } else {
+        s.action_wait()
+    }
+}
+
+priv fn AchraState.is_tile_telegraphed(s: AchraState, gx: i32, gz: i32) -> bool {
+    for u in s.units {
+        if !u.is_ally && u.hp > 0 && u.telegraph > 0 {
+            let rad: i32 = if u.kind is UnitKind.Malakar { 2 } else { 1 }
+            if chebyshev(gx, gz, u.tele_x, u.tele_z) <= rad {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Iconic Path of Achra 1-button Auto-Play 1 tick (`Tab` or `[TAB] AUTO` button):
+/// 1) Dodges telegraphed slams if standing inside one,
+/// 2) Attacks nearest enemy in range,
+/// 3) Or steps toward nearest enemy / relic drop / open Vaal Rift Gate!
+pub fn AchraState.action_auto_tick(mut s: AchraState) {
+    if !(s.phase is ScreenPhase.Playing) { return }
+
+    // Smart survival: if hero is inside a red telegraphed slam zone, sidestep out!
+    if s.is_tile_telegraphed(s.hx, s.hz) {
+        let dz: i32 = -1
+        while dz <= 1 {
+            let dx: i32 = -1
+            while dx <= 1 {
+                if (dx != 0 || dz != 0) && s.is_walkable(s.hx + dx, s.hz + dz) && !s.is_tile_telegraphed(s.hx + dx, s.hz + dz) {
+                    s.action_step(dx, dz)
+                    return
+                }
+                dx += 1
+            }
+            dz += 1
+        }
+    }
+
+    let ei = s.nearest_enemy_idx()
+    if ei >= 0 {
+        let e = s.units[ei.to_u64()]
+        if chebyshev(s.hx, s.hz, e.gx, e.gz) <= s.attack_range() {
+            s.hero_attack_target(ei.to_u64())
+            s.resolve_world_turn()
+        } else {
+            s.action_click_tile(e.gx, e.gz)
+        }
+        return
+    }
+
+    // Room cleared! Grab uncollected floor relic first, then enter the Rift Gate!
+    if s.floor_drop.active {
+        s.action_click_tile(s.floor_drop.gx, s.floor_drop.gz)
+    } else if s.rift_open {
+        s.action_click_tile(s.rift_x, s.rift_z)
+    } else {
+        s.action_wait()
+    }
+}
+
+/// Real-time visual animation tick (particles, beams, popups, screen shake, torch flicker).
+pub fn AchraState.tick_fx(mut s: AchraState, dt: f32) {
+    s.time += dt
+    if s.shake_t > 0.0 {
+        s.shake_t -= dt
+        if s.shake_t < 0.0 { s.shake_t = 0.0 }
+    }
+    if s.hero_flash_t > 0.0 { s.hero_flash_t -= dt }
+    if s.auto_hold_cd > 0.0 { s.auto_hold_cd -= dt }
+
+    for i in 0..s.units.len() {
+        if s.units[i].flash_t > 0.0 {
+            s.units[i].flash_t -= dt
+        }
+    }
+
+    let bi: u64 = 0
+    while bi < s.beams.len() {
+        s.beams[bi].timer -= dt
+        if s.beams[bi].timer <= 0.0 {
+            let last = s.beams.len() - 1
+            if bi != last { s.beams[bi] = s.beams[last] }
+            s.beams.truncate(last)
+        } else {
+            bi += 1
+        }
+    }
+
+    let pi: u64 = 0
+    while pi < s.popups.len() {
+        s.popups[pi].timer -= dt
+        s.popups[pi].offset_y += dt * 16.0
+        if s.popups[pi].timer <= 0.0 {
+            let last = s.popups.len() - 1
+            if pi != last {
+                let tail = std.mem.replace(mut s.popups[last], FloatPopup {
+                    gx: 0.0
+                    gz: 0.0
+                    offset_y: 0.0
+                    text: ""
+                    color: senjin.color.WHITE
+                    timer: 0.0
+                })
+                s.popups[pi] = tail
+            }
+            s.popups.truncate(last)
+        } else {
+            pi += 1
+        }
+    }
+}

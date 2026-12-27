@@ -1,0 +1,195 @@
+namespace achra
+
+const FB_WIDTH: u32 = 480
+const FB_HEIGHT: u32 = 270
+const WIN_WIDTH: u32 = 1280
+const WIN_HEIGHT: u32 = 720
+
+priv fn run_headless_check() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, senjin.platform.Error } {
+    provide { senjin.platform.Display.Headless } {
+        let win = senjin.platform.Display.open("Senjin: Path of Ash (Headless)", WIN_WIDTH, WIN_HEIGHT, FB_WIDTH, FB_HEIGHT)?
+        defer senjin.platform.Display.close(win)
+
+        let fb = senjin.framebuffer.Framebuffer.new(FB_WIDTH, FB_HEIGHT)
+        let state = achra.sim.AchraState.new()
+        // Pick Karui Monolith + Stormweaver + Vokh (Wait-Trigger Double-Proc Build!)
+        state.bloodline_idx = 2
+        state.calling_idx = 1
+        state.patron_idx = 2
+        state.start_run()
+
+        let input = senjin.input.InputState.new()
+        let step: u32 = 0
+        while step < 90 && (state.phase is achra.sim.ScreenPhase.Playing || state.phase is achra.sim.ScreenPhase.FloorReward) {
+            if state.phase is achra.sim.ScreenPhase.FloorReward {
+                input.advance(senjin.input.KEY_1, 240, 135, 0, false)
+            } else if step % 6 == 0 {
+                // Invoke Prayer III or I if ready, else Wait / Auto
+                let keys: u32 = if state.prayer_chg[2] >= 4 {
+                    senjin.input.KEY_3
+                } else if state.alive_enemies() == 0 {
+                    senjin.input.KEY_TAB
+                } else if step % 12 == 0 {
+                    senjin.input.KEY_SPACE
+                } else {
+                    senjin.input.KEY_TAB
+                }
+                input.advance(keys, 240, 135, 0, false)
+            } else {
+                input.advance(0, 240, 135, 0, false)
+            }
+            achra.ui.handle_input(mut state, input, 1.0 / 60.0)
+            achra.ui.render(state, mut fb)
+            senjin.platform.Display.present(win, fb.pixels, fb.width, fb.height)?
+            step += 1
+        }
+
+        std.sys.Stdio.write_out(
+            "senjin achra headless ok: floor=${state.floor} turns=${state.turn} kills=${state.kills} hp=${state.hero_hp}/${state.hero_max_hp}\n",
+        )?
+        0
+    }
+}
+
+priv fn dump_snapshots(prefix: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let fb = senjin.framebuffer.Framebuffer.new(FB_WIDTH, FB_HEIGHT)
+    let state = achra.sim.AchraState.new()
+    // Showcase Karui Monolith + Stormweaver + Vokh on the Pre-Run Build Draft screen
+    state.bloodline_idx = 2
+    state.calling_idx = 1
+    state.patron_idx = 2
+    state.draft_col = 2
+    state.mouse_x = 392
+    state.mouse_y = 142
+    achra.ui.render(state, mut fb)
+    let p1 = "${prefix}_draft.ppm"
+    std.sys.Fs.write(p1, std.bytes.Bytes.into_vec(fb.to_ppm()))?
+
+    // Launch run and simulate active combat with Wait 2X + Chain Lightning + Prayer procs!
+    state.start_run()
+    state.action_wait()
+    state.action_auto_tick()
+    state.action_wait()
+    state.action_auto_tick()
+    let _ = state.invoke_prayer(0)
+    state.action_wait()
+    // Hover first alive enemy to showcase the PoE2 Inspector card & red target cursor
+    for u in state.units {
+        if !u.is_ally && u.hp > 0 {
+            state.mouse_x = achra.ui.ARENA_X + u.gx * achra.ui.TILE_PX + 10
+            state.mouse_y = achra.ui.ARENA_Y + u.gz * achra.ui.TILE_PX + 10
+            state.hover_gx = u.gx
+            state.hover_gz = u.gz
+            state.hover_unit = state.unit_at(u.gx, u.gz)
+            break
+        }
+    }
+    achra.ui.render(state, mut fb)
+    let p2 = "${prefix}_battle.ppm"
+    std.sys.Fs.write(p2, std.bytes.Bytes.into_vec(fb.to_ppm()))?
+
+    // Showcase Floor 7 Boss Sanctum (Malakar) + Reward screen
+    state.equip_relic(achra.builds.RelicId.IronOathMaul)
+    state.equip_relic(achra.builds.RelicId.PlateOfStillness)
+    state.equip_relic(achra.builds.RelicId.VokhsPendulum)
+    state.passive_ranks[1] = 2
+    state.passive_ranks[5] = 1
+    state.generate_floor(achra.sim.MAX_FLOOR)
+    state.action_wait()
+    state.action_auto_tick()
+    state.action_auto_tick()
+    achra.ui.render(state, mut fb)
+    let p3 = "${prefix}_boss.ppm"
+    std.sys.Fs.write(p3, std.bytes.Bytes.into_vec(fb.to_ppm()))?
+
+    // Showcase Sanctuary Altar passive draft screen
+    state.reward_passives.clear()
+    state.reward_passives.push(achra.builds.PassiveId.ConductiveBlood)
+    state.reward_passives.push(achra.builds.PassiveId.PyreStillness)
+    state.reward_passives.push(achra.builds.PassiveId.MartyrsThorns)
+    state.reward_hover = 1
+    state.phase = achra.sim.ScreenPhase.FloorReward
+    state.mouse_x = 240
+    state.mouse_y = 135
+    achra.ui.render(state, mut fb)
+    let p4 = "${prefix}_reward.ppm"
+    std.sys.Fs.write(p4, std.bytes.Bytes.into_vec(fb.to_ppm()))?
+
+    std.sys.Stdio.write_out("wrote $p1, $p2, $p3, $p4\n")?
+    0
+}
+
+priv fn run_live_loop() -> u8 needs { senjin.platform.Display } fails { senjin.platform.Error } {
+    let win = senjin.platform.Display.open("Senjin: Path of Ash (Tactical Build Roguelite)", WIN_WIDTH, WIN_HEIGHT, FB_WIDTH, FB_HEIGHT)?
+    defer senjin.platform.Display.close(win)
+
+    senjin.platform.Display.set_cursor_visible(false)
+    defer senjin.platform.Display.set_cursor_visible(true)
+
+    let fb = senjin.framebuffer.Framebuffer.new(FB_WIDTH, FB_HEIGHT)
+    let state = achra.sim.AchraState.new()
+    let input = senjin.input.InputState.new()
+    let clock = senjin.time.FixedClock.new(60.0)
+
+    let prev_ns = senjin.platform.Display.now_ns()
+    loop (running: bool = true) {
+        if !running { break }
+
+        let now_ns = senjin.platform.Display.now_ns()
+        let delta_ns = if now_ns >= prev_ns { now_ns - prev_ns } else { 0 }
+        prev_ns = now_ns
+        let raw_dt = delta_ns.to_f32() / 1_000_000_000.0
+
+        let ev = senjin.platform.Display.poll(win)
+        senjin.platform.apply_events(mut input, ev)
+        if input.quit || input.just_pressed(senjin.input.Key.Escape) {
+            break
+        }
+
+        clock.begin_frame(raw_dt)
+        while clock.consume_step() {
+            achra.ui.handle_input(mut state, input, clock.fixed_dt)
+            input.clear_edges()
+        }
+
+        achra.ui.render(state, mut fb)
+        senjin.platform.Display.present(win, fb.pixels, fb.width, fb.height)?
+        continue(true)
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, senjin.platform.SdlSys, senjin.platform.Display.Sdl3 } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "--headless" {
+            let rc = try { run_headless_check()? } catch {
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("io error: $path")
+                    1
+                },
+                senjin.platform.Error { message } => {
+                    std.sys.Stdio.eprintln("platform error: $message")
+                    1
+                },
+            }
+            return rc
+        }
+        if args.len() > 1 && args[0] == "--dump-ppm" {
+            let rc = try { dump_snapshots(args[1])? } catch {
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("io error: $path")
+                    1
+                },
+            }
+            return rc
+        }
+
+        try { run_live_loop()? } catch {
+            senjin.platform.Error { message } => {
+                std.sys.Stdio.eprintln("senjin platform error: $message")
+                1
+            },
+        }
+    }
+}

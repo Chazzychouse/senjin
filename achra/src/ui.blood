@@ -1,0 +1,909 @@
+namespace achra.ui
+
+pub const ARENA_X: i32 = 110
+pub const ARENA_Y: i32 = 4
+pub const TILE_PX: i32 = 20
+
+// PoE2 Dark-Gothic Palette Constants
+priv fn col_obsidian() -> senjin.color.Color { senjin.color.rgb(12, 11, 17) }
+priv fn col_panel() -> senjin.color.Color { senjin.color.rgb(20, 18, 27) }
+priv fn col_gold() -> senjin.color.Color { senjin.color.rgb(208, 168, 84) }
+priv fn col_gold_dim() -> senjin.color.Color { senjin.color.rgb(112, 92, 54) }
+priv fn col_crimson() -> senjin.color.Color { senjin.color.rgb(206, 38, 54) }
+priv fn col_bone() -> senjin.color.Color { senjin.color.rgb(224, 218, 202) }
+priv fn col_muted() -> senjin.color.Color { senjin.color.rgb(142, 138, 154) }
+
+@overflow(wrap)
+priv fn cell_hash(x: i32, z: i32) -> u32 {
+    let h = (x.to_u32() * 374761393u32) ^ (z.to_u32() * 668265263u32)
+    (h ^ (h >> 13)) * 1274126177u32
+}
+
+priv fn draw_centered(mut fb: senjin.framebuffer.Framebuffer, cx: i32, y: i32, text: str, scale: i32, color: senjin.color.Color) {
+    let w = senjin.font.measure_text_width(text, scale)
+    senjin.font.draw_text(mut fb, cx - w / 2, y, text, scale, color)
+}
+
+priv fn draw_shadow_text(mut fb: senjin.framebuffer.Framebuffer, x: i32, y: i32, text: str, color: senjin.color.Color) {
+    senjin.font.draw_text(mut fb, x + 1, y + 1, text, 1, senjin.color.rgba(6, 5, 10, 230))
+    senjin.font.draw_text(mut fb, x, y, text, 1, color)
+}
+
+/// Word-wraps `text` cleanly into centered lines that never exceed `max_chars` characters per line.
+priv fn draw_wrapped_centered(
+    mut fb: senjin.framebuffer.Framebuffer,
+    cx: i32,
+    y: i32,
+    max_chars: u64,
+    line_h: i32,
+    text: str,
+    color: senjin.color.Color,
+) {
+    let words = text.split(" ")
+    let cur = ""
+    let cy = y
+    for w in words {
+        if cur.is_empty() {
+            cur = w.clone()
+        } else if cur.len() + 1 + w.len() <= max_chars {
+            cur.push(" ")
+            cur.push(w)
+        } else {
+            draw_centered(mut fb, cx, cy, cur, 1, color)
+            cy += line_h
+            cur = w.clone()
+        }
+    }
+    if !cur.is_empty() {
+        draw_centered(mut fb, cx, cy, cur, 1, color)
+    }
+}
+
+/// Processes both mouse and keyboard input across Draft, Battle, Reward, and End screens.
+pub fn handle_input(mut s: achra.sim.AchraState, input: senjin.input.InputState, dt: f32) {
+    s.tick_fx(dt)
+    s.mouse_x = input.mouse_x
+    s.mouse_y = input.mouse_y
+
+    match s.phase {
+        achra.sim.ScreenPhase.DraftBuild => handle_draft_input(mut s, input),
+        achra.sim.ScreenPhase.Playing => handle_battle_input(mut s, input),
+        achra.sim.ScreenPhase.FloorReward => handle_reward_input(mut s, input),
+        achra.sim.ScreenPhase.Victory | achra.sim.ScreenPhase.Defeat => handle_end_input(mut s, input),
+    }
+}
+
+priv fn handle_draft_input(mut s: achra.sim.AchraState, input: senjin.input.InputState) {
+    // Keyboard navigation across the 3 choice columns
+    if input.just_pressed(senjin.input.Key.A) || input.just_pressed(senjin.input.Key.Left) {
+        s.draft_col = if s.draft_col == 0 { 2 } else { s.draft_col - 1 }
+    }
+    if input.just_pressed(senjin.input.Key.D) || input.just_pressed(senjin.input.Key.Right) {
+        s.draft_col = (s.draft_col + 1) % 3
+    }
+    let up = input.just_pressed(senjin.input.Key.W) || input.just_pressed(senjin.input.Key.Up)
+    let dn = input.just_pressed(senjin.input.Key.S) || input.just_pressed(senjin.input.Key.Down)
+    if up || dn {
+        let delta: u32 = if up { 3 } else { 1 }
+        match s.draft_col {
+            0 => s.bloodline_idx = (s.bloodline_idx + delta) % 4,
+            1 => s.calling_idx = (s.calling_idx + delta) % 4,
+            _ => s.patron_idx = (s.patron_idx + delta) % 4,
+        }
+    }
+
+    // Mouse hover & click on any of the 3 x 4 cards or the Descend button
+    let lmb = input.mouse_just_pressed(senjin.input.MouseButton.Left)
+    let col_xs: Vec<i32> = [6, 164, 322]
+    let ci: u32 = 0
+    while ci < 3 {
+        let cx = col_xs[ci.to_u64()]
+        let ri: u32 = 0
+        while ri < 4 {
+            let ry = 50 + ri.to_i32() * 38
+            if input.mouse_in_rect(cx + 4, ry, 144, 34) && lmb {
+                s.draft_col = ci
+                match ci {
+                    0 => s.bloodline_idx = ri,
+                    1 => s.calling_idx = ri,
+                    _ => s.patron_idx = ri,
+                }
+            }
+            ri += 1
+        }
+        ci += 1
+    }
+
+    let descend_hit = input.mouse_in_rect(354, 218, 114, 38)
+    if input.just_pressed(senjin.input.Key.Enter) || input.just_pressed(senjin.input.Key.Space) || (descend_hit && lmb) {
+        s.start_run()
+    }
+}
+
+priv fn handle_reward_input(mut s: achra.sim.AchraState, input: senjin.input.InputState) {
+    s.reward_hover = -1
+    let lmb = input.mouse_just_pressed(senjin.input.MouseButton.Left)
+
+    let i: u32 = 0
+    while i < 3 {
+        let cx = 24 + i.to_i32() * 148
+        let cy: i32 = 72
+        if input.mouse_in_rect(cx, cy, 136, 126) {
+            s.reward_hover = i.to_i32()
+            if lmb {
+                s.pick_floor_reward(i)
+                return
+            }
+        }
+        i += 1
+    }
+
+    if input.just_pressed(senjin.input.Key.Key1) { s.pick_floor_reward(0) }
+    else if input.just_pressed(senjin.input.Key.Key2) { s.pick_floor_reward(1) }
+    else if input.just_pressed(senjin.input.Key.Key3) { s.pick_floor_reward(2) }
+}
+
+priv fn handle_end_input(mut s: achra.sim.AchraState, input: senjin.input.InputState) {
+    let lmb = input.mouse_just_pressed(senjin.input.MouseButton.Left)
+    let btn = input.mouse_in_rect(176, 166, 128, 24)
+    if input.just_pressed(senjin.input.Key.KeyR) || input.just_pressed(senjin.input.Key.Enter) || (btn && lmb) {
+        s.phase = achra.sim.ScreenPhase.DraftBuild
+    }
+}
+
+priv fn handle_battle_input(mut s: achra.sim.AchraState, input: senjin.input.InputState) {
+    // Hover tile & unit queries
+    s.hover_gx = -1
+    s.hover_gz = -1
+    s.hover_unit = -1
+    s.hover_btn = -1
+
+    if input.mouse_in_rect(ARENA_X, ARENA_Y, achra.sim.GRID_W * TILE_PX, achra.sim.GRID_H * TILE_PX) {
+        s.hover_gx = (input.mouse_x - ARENA_X) / TILE_PX
+        s.hover_gz = (input.mouse_y - ARENA_Y) / TILE_PX
+        s.hover_unit = s.unit_at(s.hover_gx, s.hover_gz)
+    }
+
+    // Bottom 5 action buttons: 0=AUTO, 1=WAIT, 2=PRAY1, 3=PRAY2, 4=PRAY3
+    let btn_xs: Vec<i32> = [112, 164, 216, 268, 320]
+    let bi: i32 = 0
+    while bi < 5 {
+        if input.mouse_in_rect(btn_xs[bi.to_u64()], 228, 48, 20) {
+            s.hover_btn = bi
+        }
+        bi += 1
+    }
+
+    if input.just_pressed(senjin.input.Key.KeyR) {
+        s.phase = achra.sim.ScreenPhase.DraftBuild
+        return
+    }
+
+    // Prayers via 1 / 2 / 3 keys
+    if input.just_pressed(senjin.input.Key.Key1) { let _ = s.invoke_prayer(0); return }
+    if input.just_pressed(senjin.input.Key.Key2) { let _ = s.invoke_prayer(1); return }
+    if input.just_pressed(senjin.input.Key.Key3) { let _ = s.invoke_prayer(2); return }
+
+    // Signature Path-of-Achra 1-button Auto-Play (`Tab`, supports tap AND hold-to-fast-step!)
+    if input.just_pressed(senjin.input.Key.Tab) {
+        s.action_auto_tick()
+        s.auto_hold_cd = 0.24
+        return
+    }
+    if input.is_down(senjin.input.Key.Tab) && s.auto_hold_cd <= 0.0 {
+        s.action_auto_tick()
+        s.auto_hold_cd = 0.12
+        return
+    }
+
+    // Signature Wait 1 tick (`Space` or Right-Click, supports hold-to-wait!)
+    if input.just_pressed(senjin.input.Key.Space) || input.mouse_just_pressed(senjin.input.MouseButton.Right) {
+        s.action_wait()
+        s.auto_hold_cd = 0.24
+        return
+    }
+    if (input.is_down(senjin.input.Key.Space) || input.mouse_down(senjin.input.MouseButton.Right)) && s.auto_hold_cd <= 0.0 {
+        s.action_wait()
+        s.auto_hold_cd = 0.13
+        return
+    }
+
+    // Manual tactical WASD / Arrow movement & bump-attack (plus Q/E diagonals!)
+    if input.just_pressed(senjin.input.Key.W) || input.just_pressed(senjin.input.Key.Up) { s.action_step(0, -1); return }
+    if input.just_pressed(senjin.input.Key.S) || input.just_pressed(senjin.input.Key.Down) { s.action_step(0, 1); return }
+    if input.just_pressed(senjin.input.Key.A) || input.just_pressed(senjin.input.Key.Left) { s.action_step(-1, 0); return }
+    if input.just_pressed(senjin.input.Key.D) || input.just_pressed(senjin.input.Key.Right) { s.action_step(1, 0); return }
+    if input.just_pressed(senjin.input.Key.KeyQ) { s.action_step(-1, -1); return }
+    if input.just_pressed(senjin.input.Key.KeyE) { s.action_step(1, -1); return }
+
+    // Left Mouse Click: HUD action button OR grid tile click (hold on AUTO/WAIT button repeats smoothly!)
+    let lmb_p = input.mouse_just_pressed(senjin.input.MouseButton.Left)
+    let lmb_d = input.mouse_down(senjin.input.MouseButton.Left)
+    if s.hover_btn >= 0 {
+        if lmb_p {
+            match s.hover_btn {
+                0 => { s.action_auto_tick(); s.auto_hold_cd = 0.22 },
+                1 => { s.action_wait(); s.auto_hold_cd = 0.22 },
+                2 => { let _ = s.invoke_prayer(0) },
+                3 => { let _ = s.invoke_prayer(1) },
+                4 => { let _ = s.invoke_prayer(2) },
+                _ => {},
+            }
+        } else if lmb_d && s.auto_hold_cd <= 0.0 {
+            if s.hover_btn == 0 { s.action_auto_tick(); s.auto_hold_cd = 0.12 }
+            else if s.hover_btn == 1 { s.action_wait(); s.auto_hold_cd = 0.13 }
+        }
+        return
+    }
+
+    if lmb_p && s.hover_gx >= 0 && s.hover_gz >= 0 {
+        s.action_click_tile(s.hover_gx, s.hover_gz)
+    }
+}
+
+/// Renders the entire active screen + custom PoE2 pixel-art cursor.
+pub fn render(s: achra.sim.AchraState, mut fb: senjin.framebuffer.Framebuffer) {
+    match s.phase {
+        achra.sim.ScreenPhase.DraftBuild => render_draft(s, mut fb),
+        achra.sim.ScreenPhase.Playing => render_battle(s, mut fb),
+        achra.sim.ScreenPhase.FloorReward => {
+            render_battle(s, mut fb)
+            render_reward_overlay(s, mut fb)
+        },
+        achra.sim.ScreenPhase.Victory | achra.sim.ScreenPhase.Defeat => {
+            render_battle(s, mut fb)
+            render_end_overlay(s, mut fb)
+        },
+    }
+
+    // Context-sensitive PoE2 cursor on top
+    let cur_sp = if (s.phase is achra.sim.ScreenPhase.Playing) && s.hover_unit >= 0 && s.hover_unit.to_u64() < s.units.len() && !s.units[s.hover_unit.to_u64()].is_ally {
+        achra.sprites.SP_CURSOR_TARGET
+    } else {
+        achra.sprites.SP_CURSOR_GAUNTLET
+    }
+    senjin.render2d.blit_sprite(mut fb, s.sprites[cur_sp.to_u64()], s.mouse_x, s.mouse_y, 1)
+}
+
+priv fn render_draft(s: achra.sim.AchraState, mut fb: senjin.framebuffer.Framebuffer) {
+    fb.clear(col_obsidian())
+    // Atmospheric PoE2 altar ember glow behind title
+    senjin.postfx.draw_additive_glow(mut fb, 240, 24, 140, senjin.color.rgb(198, 72, 34), 0.28)
+    senjin.postfx.draw_additive_glow(mut fb, 80, 240, 110, senjin.color.rgb(142, 32, 48), 0.22)
+    senjin.postfx.draw_additive_glow(mut fb, 410, 236, 100, senjin.color.rgb(218, 134, 48), 0.24)
+
+    draw_centered(mut fb, 240, 6, "SENJIN: PATH OF ASH", 2, col_gold())
+    draw_centered(mut fb, 240, 23, "FORGE YOUR BUILD: CHOOSE BLOODLINE, CALLING & PATRON", 1, col_bone())
+
+    let col_xs: Vec<i32> = [6, 164, 322]
+    let col_titles: Vec<str> = ["I. BLOODLINE", "II. CALLING", "III. PATRON"]
+
+    let ci: u32 = 0
+    while ci < 3 {
+        let cx = col_xs[ci.to_u64()]
+        let active_col = s.draft_col == ci
+        achra.sprites.draw_gothic_panel(mut fb, cx, 34, 152, 170, col_panel(), if active_col { col_gold() } else { col_gold_dim() })
+        draw_centered(mut fb, cx + 76, 39, col_titles[ci.to_u64()], 1, if active_col { senjin.color.rgb(255, 228, 132) } else { col_gold() })
+
+        let ri: u32 = 0
+        while ri < 4 {
+            let ry = 50 + ri.to_i32() * 38
+            let selected = match ci {
+                0 => s.bloodline_idx == ri,
+                1 => s.calling_idx == ri,
+                _ => s.patron_idx == ri,
+            }
+            let hovered = s.mouse_x >= cx + 4 && s.mouse_x < cx + 148 && s.mouse_y >= ry && s.mouse_y < ry + 34
+            let accent = match ci {
+                0 => achra.builds.bloodline_color(achra.builds.bloodline_from_idx(ri)),
+                1 => achra.builds.calling_color(achra.builds.calling_from_idx(ri)),
+                _ => achra.builds.patron_color(achra.builds.patron_from_idx(ri)),
+            }
+            let card_bg = if selected {
+                senjin.color.rgb(42, 30, 34)
+            } else if hovered {
+                senjin.color.rgb(30, 26, 38)
+            } else {
+                senjin.color.rgb(16, 15, 22)
+            }
+            let border = if selected { accent } else if hovered { col_gold() } else { senjin.color.rgb(62, 56, 72) }
+            senjin.render2d.fill_rect(mut fb, cx + 4, ry, 144, 34, card_bg)
+            senjin.render2d.draw_rect(mut fb, cx + 4, ry, 144, 34, border)
+            // Left vertical accent stripe
+            senjin.render2d.fill_rect(mut fb, cx + 5, ry + 1, 3, 32, accent)
+
+            let name = match ci {
+                0 => achra.builds.bloodline_name(achra.builds.bloodline_from_idx(ri)),
+                1 => achra.builds.calling_name(achra.builds.calling_from_idx(ri)),
+                _ => achra.builds.patron_name(achra.builds.patron_from_idx(ri)),
+            }
+            let tag = match ci {
+                0 => achra.builds.bloodline_tag(achra.builds.bloodline_from_idx(ri)),
+                1 => achra.builds.calling_tag(achra.builds.calling_from_idx(ri)),
+                _ => achra.builds.patron_tag(achra.builds.patron_from_idx(ri)),
+            }
+            senjin.font.draw_text(mut fb, cx + 11, ry + 5, name, 1, if selected { senjin.color.WHITE } else { col_bone() })
+            senjin.font.draw_text(mut fb, cx + 11, ry + 18, tag, 1, accent)
+
+            // Preview hero sprite inside Bloodline cards
+            if ci == 0 {
+                let sp = achra.builds.bloodline_sprite(achra.builds.bloodline_from_idx(ri))
+                senjin.render2d.blit_sprite(mut fb, s.sprites[sp.to_u64()], cx + 128, ry + 2, 1)
+            }
+            ri += 1
+        }
+        ci += 1
+    }
+
+    // Bottom Build Preview & Descend Bar
+    achra.sprites.draw_gothic_panel(mut fb, 6, 208, 468, 56, col_panel(), col_gold())
+    let b = s.bloodline()
+    let c = s.calling()
+    let p = s.patron()
+    // 2x scaled hero portrait
+    senjin.render2d.fill_rect(mut fb, 14, 216, 38, 38, senjin.color.rgb(14, 12, 20))
+    senjin.render2d.draw_rect(mut fb, 14, 216, 38, 38, achra.builds.bloodline_color(b))
+    senjin.render2d.blit_sprite(mut fb, s.sprites[achra.builds.bloodline_sprite(b).to_u64()], 17, 219, 2)
+
+    let build_title = "${achra.builds.bloodline_name(b)}  ${achra.builds.calling_name(c)}  OF ${achra.builds.patron_name(p)}"
+    senjin.font.draw_text(mut fb, 58, 214, build_title, 1, senjin.color.rgb(255, 224, 124))
+    senjin.font.draw_text(mut fb, 58, 226, achra.builds.bloodline_desc(b), 1, col_bone())
+    senjin.font.draw_text(mut fb, 58, 237, achra.builds.calling_desc(c), 1, achra.builds.calling_color(c))
+
+    let p0 = achra.builds.prayer_name(p, 0)
+    let p1 = achra.builds.prayer_name(p, 1)
+    let p2 = achra.builds.prayer_name(p, 2)
+    senjin.font.draw_text(mut fb, 58, 248, "PRAY: [1]$p0 [2]$p1 [3]$p2", 1, achra.builds.patron_color(p))
+
+    // Descend CTA Button
+    let hov_go = s.mouse_x >= 354 && s.mouse_x < 468 && s.mouse_y >= 218 && s.mouse_y < 256
+    let go_bg = if hov_go { senjin.color.rgb(168, 36, 48) } else { senjin.color.rgb(118, 24, 34) }
+    achra.sprites.draw_gothic_panel(mut fb, 354, 218, 114, 38, go_bg, senjin.color.GOLD)
+    draw_centered(mut fb, 411, 226, "DESCEND", 1, senjin.color.WHITE)
+    draw_centered(mut fb, 411, 239, "[ENTER / CLICK]", 1, senjin.color.rgb(255, 222, 134))
+
+    senjin.postfx.apply_vignette(mut fb, 0.25)
+}
+
+priv fn biome_floor_rgb(floor: u32) -> senjin.color.Color {
+    if floor <= 2 {
+        senjin.color.rgb(52, 54, 66)
+    } else if floor <= 4 {
+        senjin.color.rgb(64, 52, 54)
+    } else if floor <= 6 {
+        senjin.color.rgb(44, 50, 74)
+    } else {
+        senjin.color.rgb(66, 42, 48)
+    }
+}
+
+priv fn biome_wall_top_rgb(floor: u32) -> senjin.color.Color {
+    if floor <= 2 {
+        senjin.color.rgb(74, 76, 92)
+    } else if floor <= 4 {
+        senjin.color.rgb(92, 74, 68)
+    } else if floor <= 6 {
+        senjin.color.rgb(64, 72, 102)
+    } else {
+        senjin.color.rgb(98, 56, 62)
+    }
+}
+
+priv fn render_arena(s: achra.sim.AchraState, mut fb: senjin.framebuffer.Framebuffer) {
+    let sx_off: i32 = if s.shake_t > 0.0 { ((s.time * 90.0).sin() * s.shake_mag).round().to_i32() } else { 0 }
+    let sy_off: i32 = if s.shake_t > 0.0 { ((s.time * 112.0).cos() * s.shake_mag).round().to_i32() } else { 0 }
+    let ox = ARENA_X + sx_off
+    let oy = ARENA_Y + sy_off
+
+    let base_floor = biome_floor_rgb(s.floor)
+    let wall_top = biome_wall_top_rgb(s.floor)
+    let wall_front = wall_top.scale_rgb(0.56)
+
+    // 1. Render Cathedral Flagstones, Persistent Blood/Scorch Stains, and 2.5D Gothic Walls
+    let gz: i32 = 0
+    while gz < achra.sim.GRID_H {
+        let gx: i32 = 0
+        while gx < achra.sim.GRID_W {
+            let px = ox + gx * TILE_PX
+            let py = oy + gz * TILE_PX
+            let cell = s.cell_at(gx, gz)
+
+            // Dynamic lighting from 4 flickering torches + Hero aura
+            let lr: f32 = 0.44
+            let lg: f32 = 0.44
+            let lb: f32 = 0.56
+            let hdx = (gx - s.hx).to_f32()
+            let hdz = (gz - s.hz).to_f32()
+            let hd2 = hdx * hdx + hdz * hdz
+            if hd2 < 20.0 {
+                let f = (1.0 - hd2 / 20.0) * 0.72
+                lr += f * 1.0
+                lg += f * 0.88
+                lb += f * 0.68
+            }
+            for ti in 0..s.torches.len() {
+                let t = s.torches[ti]
+                let tdx = (gx - t.x).to_f32()
+                let tdz = (gz - t.y).to_f32()
+                let td2 = tdx * tdx + tdz * tdz
+                if td2 < 24.0 {
+                    let fl = 0.88 + 0.14 * (s.time * 7.5 + ti.to_f32() * 1.7).sin()
+                    let f = (1.0 - td2 / 24.0) * fl * 0.85
+                    if s.floor >= 5 && s.floor <= 6 {
+                        lr += f * 0.55
+                        lg += f * 0.82
+                        lb += f * 1.25
+                    } else {
+                        lr += f * 1.25
+                        lg += f * 0.76
+                        lb += f * 0.34
+                    }
+                }
+            }
+            let light = senjin.lighting.LightRgb {
+                r: senjin.math.clamp_f32(lr, 0.2, 1.45)
+                g: senjin.math.clamp_f32(lg, 0.2, 1.45)
+                b: senjin.math.clamp_f32(lb, 0.2, 1.45)
+            }
+
+            if cell == achra.sim.CELL_WALL || cell == achra.sim.CELL_PILLAR {
+                let tc = senjin.lighting.shade_color(wall_top, light, col_obsidian(), 0.0)
+                let fc = senjin.lighting.shade_color(wall_front, light, col_obsidian(), 0.0)
+                senjin.render2d.fill_rect(mut fb, px, py, TILE_PX, 12, tc)
+                senjin.render2d.fill_rect(mut fb, px, py + 12, TILE_PX, 8, fc)
+                senjin.render2d.draw_rect(mut fb, px, py, TILE_PX, 12, tc.scale_rgb(1.22))
+                senjin.render2d.fill_rect(mut fb, px, py + 19, TILE_PX, 1, senjin.color.rgb(12, 10, 18))
+                if cell == achra.sim.CELL_PILLAR {
+                    // Gold filigree capital on gothic pillars
+                    let gc = senjin.lighting.shade_color(col_gold(), light, col_obsidian(), 0.0)
+                    senjin.render2d.draw_rect(mut fb, px + 3, py + 3, TILE_PX - 6, 7, gc)
+                }
+            } else {
+                // Carved cathedral flagstone tile with subtle checker variation & cracks
+                let checker: f32 = if ((gx + gz) & 1) == 0 { 1.04 } else { 0.94 }
+                let h = cell_hash(gx, gz)
+                let var = ((h & 3).to_i32() - 1).to_f32() * 0.04
+                let tile_c = if s.floor == achra.sim.MAX_FLOOR && gz >= 4 && gz <= 6 && gx >= 2 && gx <= 10 {
+                    // Crimson sanctuary carpet in Malakar's Boss Sanctum!
+                    senjin.color.rgb(112, 28, 38)
+                } else {
+                    base_floor.scale_rgb(checker + var)
+                }
+                let lit_c = senjin.lighting.shade_color(tile_c, light, col_obsidian(), 0.0)
+                senjin.render2d.fill_rect(mut fb, px, py, TILE_PX, TILE_PX, lit_c)
+                // Mortar bevel seams
+                senjin.render2d.fill_rect(mut fb, px, py, TILE_PX, 1, lit_c.scale_rgb(0.68))
+                senjin.render2d.fill_rect(mut fb, px, py, 1, TILE_PX, lit_c.scale_rgb(0.68))
+                senjin.render2d.fill_rect(mut fb, px + 1, py + 1, TILE_PX - 2, 1, lit_c.scale_rgb(1.12))
+
+                // Persistent battle stains
+                let st = s.stain_at(gx, gz)
+                if st == achra.sim.STAIN_BLOOD {
+                    senjin.render2d.fill_ellipse(mut fb, px + 10, py + 12, 6, 4, senjin.color.rgba(128, 16, 26, 155))
+                } else if st == achra.sim.STAIN_SCORCH {
+                    senjin.render2d.fill_ellipse(mut fb, px + 10, py + 11, 7, 5, senjin.color.rgba(24, 14, 14, 160))
+                    senjin.render2d.fill_ellipse(mut fb, px + 10, py + 11, 3, 2, senjin.color.rgba(232, 92, 28, 95))
+                } else if st == achra.sim.STAIN_BLIGHT {
+                    senjin.render2d.fill_ellipse(mut fb, px + 10, py + 11, 7, 5, senjin.color.rgba(92, 34, 134, 135))
+                }
+
+                // Rift gate sprite when floor is cleared
+                if cell == achra.sim.CELL_RIFT {
+                    senjin.render2d.blit_sprite(mut fb, s.sprites[achra.sprites.SP_PROP_RIFT.to_u64()], px + 3, py + 4, 1)
+                }
+            }
+            gx += 1
+        }
+        gz += 1
+    }
+
+    // 2. Telegraphed Red Boss/Juggernaut Slam Zones!
+    for u in s.units {
+        if !u.is_ally && u.hp > 0 && u.telegraph > 0 {
+            let rad: i32 = if u.kind is achra.sim.UnitKind.Malakar { 2 } else { 1 }
+            let pulse = 85 + ((s.time * 10.0).sin() * 35.0).to_i32()
+            let a = senjin.math.clamp_i32(pulse, 45, 130).to_u8()
+            let dz = -rad
+            while dz <= rad {
+                let dx = -rad
+                while dx <= rad {
+                    let tx = u.tele_x + dx
+                    let tz = u.tele_z + dz
+                    if s.in_bounds(tx, tz) && s.cell_at(tx, tz) == achra.sim.CELL_FLOOR {
+                        let px = ox + tx * TILE_PX
+                        let py = oy + tz * TILE_PX
+                        senjin.render2d.fill_rect(mut fb, px + 1, py + 1, TILE_PX - 2, TILE_PX - 2, senjin.color.rgba(224, 34, 46, a))
+                        senjin.render2d.draw_rect(mut fb, px + 1, py + 1, TILE_PX - 2, TILE_PX - 2, senjin.color.rgb(255, 86, 86))
+                    }
+                    dx += 1
+                }
+                dz += 1
+            }
+        }
+    }
+
+    // 3. Hovered Tile & Attack Range Indicator
+    if s.hover_gx >= 0 && s.hover_gz >= 0 && s.cell_at(s.hover_gx, s.hover_gz) != achra.sim.CELL_WALL {
+        let hx = ox + s.hover_gx * TILE_PX
+        let hy = oy + s.hover_gz * TILE_PX
+        let in_rng = achra.sim.chebyshev(s.hx, s.hz, s.hover_gx, s.hover_gz) <= s.attack_range()
+        let hcol = if s.hover_unit >= 0 && s.hover_unit.to_u64() < s.units.len() && !s.units[s.hover_unit.to_u64()].is_ally {
+            if in_rng { senjin.color.rgb(255, 76, 76) } else { senjin.color.rgb(255, 178, 72) }
+        } else {
+            senjin.color.rgba(232, 198, 108, 190)
+        }
+        senjin.render2d.draw_rect(mut fb, hx + 1, hy + 1, TILE_PX - 2, TILE_PX - 2, hcol)
+    }
+
+    // 4. Wall Torches & Floor Relic Pedestal
+    for t in s.torches {
+        let px = ox + t.x * TILE_PX
+        let py = oy + t.y * TILE_PX
+        senjin.render2d.blit_sprite(mut fb, s.sprites[achra.sprites.SP_PROP_TORCH.to_u64()], px + 6, py + 4, 1)
+    }
+    if s.floor_drop.active {
+        let px = ox + s.floor_drop.gx * TILE_PX
+        let py = oy + s.floor_drop.gz * TILE_PX
+        let bob = ((s.time * 4.0).sin() * 2.0).round().to_i32()
+        senjin.render2d.blit_sprite(mut fb, s.sprites[achra.sprites.SP_PROP_RELIC.to_u64()], px + 4, py + 4 + bob, 1)
+    }
+
+    // 5. Render Hero Sprite (with subtle golden aura ring & ward halo)
+    let hero_px = ox + s.hx * TILE_PX
+    let hero_py = oy + s.hz * TILE_PX
+    senjin.render2d.fill_ellipse(mut fb, hero_px + 10, hero_py + 16, 7, 3, senjin.color.rgba(8, 6, 12, 160))
+    if s.hero_ward > 0 {
+        senjin.render2d.draw_circle(mut fb, hero_px + 10, hero_py + 10, 9, senjin.color.rgba(122, 184, 255, 180))
+    }
+    let h_sp = achra.builds.bloodline_sprite(s.bloodline())
+    senjin.render2d.blit_sprite_hd2d(
+        mut fb,
+        s.sprites[h_sp.to_u64()],
+        hero_px + 2,
+        hero_py + 2,
+        16,
+        16,
+        false,
+        senjin.lighting.LightRgb { r: 1.15, g: 1.12, b: 1.08 },
+        col_obsidian(),
+        0.0,
+        senjin.math.clamp_f32(s.hero_flash_t * 3.0, 0.0, 0.65),
+        255,
+    )
+
+    // 6. Render Summons, Enemies & Boss
+    for i in 0..s.units.len() {
+        let u = s.units[i]
+        if u.hp <= 0 { continue }
+        let px = ox + u.gx * TILE_PX
+        let py = oy + u.gz * TILE_PX
+        senjin.render2d.fill_ellipse(mut fb, px + 10, py + 16, 7, 3, senjin.color.rgba(8, 6, 12, 160))
+
+        // Elite golden halo or Ally jade ring
+        if u.is_ally {
+            senjin.render2d.draw_rect(mut fb, px + 2, py + 15, 16, 3, senjin.color.rgba(86, 236, 146, 140))
+        } else if !(u.elite is achra.sim.EliteMod.None) || (u.kind is achra.sim.UnitKind.Malakar) {
+            let ring_c = if u.kind is achra.sim.UnitKind.Malakar { senjin.color.rgb(248, 62, 68) } else { senjin.color.GOLD }
+            senjin.render2d.draw_circle(mut fb, px + 10, py + 11, 9, ring_c)
+        }
+
+        let sp = achra.sim.unit_sprite(u.kind)
+        let sz: i32 = if u.kind is achra.sim.UnitKind.Malakar { 18 } else { 15 }
+        let off = (TILE_PX - sz) / 2
+        senjin.render2d.blit_sprite_hd2d(
+            mut fb,
+            s.sprites[sp.to_u64()],
+            px + off,
+            py + off,
+            sz,
+            sz,
+            false,
+            senjin.lighting.LightRgb { r: 1.12, g: 1.10, b: 1.12 },
+            col_obsidian(),
+            0.0,
+            senjin.math.clamp_f32(u.flash_t * 3.2, 0.0, 0.62),
+            255,
+        )
+
+        // Crisp mini HP bar under unit
+        let bw: i32 = 16
+        let ratio = senjin.math.clamp_f32(u.hp.to_f32() / u.max_hp.to_f32(), 0.0, 1.0)
+        senjin.render2d.fill_rect(mut fb, px + 2, py + 17, bw, 2, senjin.color.rgb(28, 14, 18))
+        let hcol = if u.is_ally { senjin.color.rgb(86, 232, 142) } else { senjin.color.rgb(228, 48, 58) }
+        senjin.render2d.fill_rect(mut fb, px + 2, py + 17, (bw.to_f32() * ratio).round().to_i32(), 2, hcol)
+
+        // Status indicator pips on top-left corner of unit tile
+        let pip_x = px + 2
+        if u.burn > 0 { senjin.render2d.fill_rect(mut fb, pip_x, py + 1, 3, 3, senjin.color.rgb(255, 134, 42)); pip_x += 4 }
+        if u.bleed > 0 { senjin.render2d.fill_rect(mut fb, pip_x, py + 1, 3, 3, senjin.color.rgb(232, 36, 52)); pip_x += 4 }
+        if u.condemn > 0 { senjin.render2d.fill_rect(mut fb, pip_x, py + 1, 3, 3, senjin.color.GOLD); pip_x += 4 }
+        if u.stun > 0 { senjin.render2d.fill_rect(mut fb, pip_x, py + 1, 3, 3, senjin.color.CYAN) }
+    }
+
+    // 7. Animated Combat Beams, Lightning Chains, and Shockwave Rings!
+    for b in s.beams {
+        let t = senjin.math.clamp_f32(b.timer / b.max_timer, 0.0, 1.0)
+        let a = (t * 240.0).to_u8()
+        let x0 = ox + b.x0 * TILE_PX + 10
+        let y0 = oy + b.z0 * TILE_PX + 10
+        let x1 = ox + b.x1 * TILE_PX + 10
+        let y1 = oy + b.z1 * TILE_PX + 10
+        match b.kind {
+            achra.sim.BeamKind.Lightning => {
+                let mx = (x0 + x1) / 2 + ((s.time * 80.0).sin() * 4.0).to_i32()
+                let my = (y0 + y1) / 2 + ((s.time * 95.0).cos() * 4.0).to_i32()
+                senjin.render2d.draw_line(mut fb, x0, y0, mx, my, b.color.with_alpha(a))
+                senjin.render2d.draw_line(mut fb, mx, my, x1, y1, b.color.with_alpha(a))
+                senjin.render2d.draw_line(mut fb, x0, y0 + 1, mx, my + 1, senjin.color.WHITE.with_alpha(a / 2))
+                senjin.render2d.draw_line(mut fb, mx, my + 1, x1, y1 + 1, senjin.color.WHITE.with_alpha(a / 2))
+            },
+            achra.sim.BeamKind.FireBeam => {
+                senjin.render2d.fill_rect(mut fb, x1 - 4, oy, 9, y1 - oy, b.color.with_alpha(a / 2))
+                senjin.render2d.fill_rect(mut fb, x1 - 1, oy, 3, y1 - oy, senjin.color.WHITE.with_alpha(a))
+            },
+            achra.sim.BeamKind.BloodBolt => {
+                senjin.render2d.draw_line(mut fb, x0, y0, x1, y1, b.color.with_alpha(a))
+                senjin.render2d.fill_circle(mut fb, x1, y1, 3, b.color.with_alpha(a))
+            },
+            achra.sim.BeamKind.ShockRing => {
+                let max_r = (b.radius * TILE_PX + 8).to_f32()
+                let cur_r = (max_r * (1.0 - t * 0.72)).round().to_i32()
+                senjin.render2d.draw_circle(mut fb, x0, y0, cur_r, b.color.with_alpha(a))
+                if cur_r > 2 {
+                    senjin.render2d.draw_circle(mut fb, x0, y0, cur_r - 1, senjin.color.WHITE.with_alpha(a / 2))
+                }
+            },
+            achra.sim.BeamKind.SlashFlash => {
+                senjin.render2d.draw_line(mut fb, x1 - 6, y1 - 6, x1 + 6, y1 + 6, senjin.color.WHITE.with_alpha(a))
+                senjin.render2d.draw_line(mut fb, x1 - 5, y1 - 6, x1 + 7, y1 + 6, b.color.with_alpha(a))
+            },
+        }
+    }
+
+    // 8. Soft Additive Torch & Rift Bloom Halos
+    for t in s.torches {
+        let px = ox + t.x * TILE_PX + 10
+        let py = oy + t.y * TILE_PX + 8
+        let gc = if s.floor >= 5 && s.floor <= 6 { senjin.color.rgb(86, 168, 255) } else { senjin.color.rgb(255, 148, 52) }
+        senjin.postfx.draw_additive_glow(mut fb, px, py, 20, gc, 0.28)
+    }
+    if s.rift_open {
+        senjin.postfx.draw_additive_glow(mut fb, ox + s.rift_x * TILE_PX + 10, oy + s.rift_z * TILE_PX + 10, 24, senjin.color.rgb(238, 86, 72), 0.36)
+    }
+    if s.floor_drop.active {
+        senjin.postfx.draw_additive_glow(mut fb, ox + s.floor_drop.gx * TILE_PX + 10, oy + s.floor_drop.gz * TILE_PX + 10, 18, senjin.color.GOLD, 0.34)
+    }
+
+    // 9. Floating Combat Popups
+    for p in s.popups {
+        let sx = ox + (p.gx * TILE_PX.to_f32()).round().to_i32() + 10
+        let sy = oy + (p.gz * TILE_PX.to_f32()).round().to_i32() - p.offset_y.round().to_i32()
+        let tw = senjin.font.measure_text_width(p.text, 1)
+        draw_shadow_text(mut fb, sx - tw / 2, sy, p.text, p.color)
+    }
+
+    // Ornate Gold Frame around the Battlefield
+    senjin.render2d.draw_rect(mut fb, ARENA_X - 1, ARENA_Y - 1, achra.sim.GRID_W * TILE_PX + 2, achra.sim.GRID_H * TILE_PX + 2, col_gold())
+}
+
+priv fn render_battle(s: achra.sim.AchraState, mut fb: senjin.framebuffer.Framebuffer) {
+    fb.clear(col_obsidian())
+    render_arena(s, mut fb)
+
+    // === LEFT PANEL: HERO, STATS, STACKS, RELICS & PASSIVES ===
+    achra.sprites.draw_gothic_panel(mut fb, 3, 3, 104, 264, col_panel(), col_gold_dim())
+    let b = s.bloodline()
+    let c = s.calling()
+    let p = s.patron()
+
+    senjin.render2d.blit_sprite(mut fb, s.sprites[achra.builds.bloodline_sprite(b).to_u64()], 8, 8, 1)
+    senjin.font.draw_text(mut fb, 27, 8, achra.builds.calling_name(c), 1, achra.builds.calling_color(c))
+    senjin.font.draw_text(mut fb, 27, 18, "OF ${achra.builds.patron_name(p)}", 1, achra.builds.patron_color(p))
+
+    // Crimson Life Bar
+    let hp_r = senjin.math.clamp_f32(s.hero_hp.to_f32() / s.hero_max_hp.to_f32(), 0.0, 1.0)
+    senjin.render2d.fill_rect(mut fb, 8, 30, 94, 11, senjin.color.rgb(34, 14, 18))
+    senjin.render2d.fill_rect(mut fb, 8, 30, (94.0 * hp_r).round().to_i32(), 11, col_crimson())
+    senjin.render2d.draw_rect(mut fb, 8, 30, 94, 11, col_gold_dim())
+    draw_centered(mut fb, 55, 32, "HP ${s.hero_hp}/${s.hero_max_hp}", 1, senjin.color.WHITE)
+
+    // Sapphire Ward Bar
+    let w_r = senjin.math.clamp_f32(s.hero_ward.to_f32() / 60.0, 0.0, 1.0)
+    senjin.render2d.fill_rect(mut fb, 8, 43, 94, 9, senjin.color.rgb(18, 22, 38))
+    senjin.render2d.fill_rect(mut fb, 8, 43, (94.0 * w_r).round().to_i32(), 9, senjin.color.rgb(66, 134, 224))
+    senjin.render2d.draw_rect(mut fb, 8, 43, 94, 9, senjin.color.rgb(74, 98, 142))
+    draw_centered(mut fb, 55, 44, "WARD ${s.hero_ward}", 1, senjin.color.rgb(228, 242, 255))
+
+    // Core Stats
+    senjin.font.draw_text(mut fb, 8, 57, "ATK ${s.effective_atk()}  WIL ${s.effective_wil()}", 1, col_bone())
+    senjin.font.draw_text(mut fb, 8, 67, "ARM ${s.effective_armor()}  CRT ${s.hero_crit}%", 1, col_bone())
+    senjin.font.draw_text(mut fb, 8, 77, "RNG ${s.attack_range()}  KIL ${s.kills}", 1, col_muted())
+
+    // Dynamic Achra Status Stacks
+    senjin.render2d.fill_rect(mut fb, 8, 88, 94, 1, col_gold_dim())
+    senjin.font.draw_text(mut fb, 8, 92, "STACKS", 1, col_gold())
+    let sy: i32 = 102
+    if s.bloodlust > 0 { senjin.font.draw_text(mut fb, 8, sy, "BLOODLUST ${s.bloodlust}", 1, col_crimson()); sy += 9 }
+    if s.zeal > 0 { senjin.font.draw_text(mut fb, 8, sy, "ZEAL ${s.zeal}", 1, senjin.color.rgb(255, 178, 62)); sy += 9 }
+    if s.poise > 0 { senjin.font.draw_text(mut fb, 8, sy, "POISE ${s.poise}", 1, senjin.color.GOLD); sy += 9 }
+    if s.static_chg > 0 { senjin.font.draw_text(mut fb, 8, sy, "STATIC ${s.static_chg}", 1, senjin.color.CYAN); sy += 9 }
+    if s.time_freeze_ticks > 0 { senjin.font.draw_text(mut fb, 8, sy, "FREEZE ${s.time_freeze_ticks}", 1, senjin.color.rgb(198, 126, 255)); sy += 9 }
+    if sy == 102 {
+        senjin.font.draw_text(mut fb, 8, sy, "NONE ACTIVE", 1, col_muted())
+    }
+
+    // Equipped PoE2 Relics
+    senjin.render2d.fill_rect(mut fb, 8, 144, 94, 1, col_gold_dim())
+    senjin.font.draw_text(mut fb, 8, 148, "RELICS", 1, col_gold())
+    senjin.font.draw_text(mut fb, 8, 158, achra.builds.relic_name(s.relic_weapon), 1, if s.relic_weapon is achra.builds.RelicId.None { col_muted() } else { senjin.color.rgb(242, 164, 72) })
+    senjin.font.draw_text(mut fb, 8, 168, achra.builds.relic_name(s.relic_armor), 1, if s.relic_armor is achra.builds.RelicId.None { col_muted() } else { senjin.color.rgb(242, 164, 72) })
+    senjin.font.draw_text(mut fb, 8, 178, achra.builds.relic_name(s.relic_talisman), 1, if s.relic_talisman is achra.builds.RelicId.None { col_muted() } else { senjin.color.rgb(242, 164, 72) })
+
+    // Drafted Passives List
+    senjin.render2d.fill_rect(mut fb, 8, 190, 94, 1, col_gold_dim())
+    senjin.font.draw_text(mut fb, 8, 194, "PASSIVES", 1, col_gold())
+    let py: i32 = 204
+    let pi: u32 = 0
+    while pi < 12 && py < 258 {
+        let pid = achra.builds.passive_from_idx(pi)
+        let r = s.passive_rank(pid)
+        if r > 0 {
+            senjin.font.draw_text(mut fb, 8, py, "${achra.builds.passive_name(pid)} x$r", 1, achra.builds.passive_color(pid))
+            py += 9
+        }
+        pi += 1
+    }
+    if py == 204 {
+        senjin.font.draw_text(mut fb, 8, py, "CLEAR FLR TO", 1, col_muted())
+        senjin.font.draw_text(mut fb, 8, py + 9, "DRAFT SKILLS", 1, col_muted())
+    }
+
+    // === BOTTOM ACTION BAR & PROC LOG ===
+    achra.sprites.draw_gothic_panel(mut fb, 110, 226, 260, 41, col_panel(), col_gold_dim())
+    let btn_xs: Vec<i32> = [112, 164, 216, 268, 320]
+
+    // [TAB] AUTO button
+    let hov0 = s.hover_btn == 0
+    senjin.render2d.fill_rect(mut fb, btn_xs[0], 228, 48, 20, if hov0 { senjin.color.rgb(92, 68, 30) } else { senjin.color.rgb(42, 34, 24) })
+    senjin.render2d.draw_rect(mut fb, btn_xs[0], 228, 48, 20, col_gold())
+    draw_centered(mut fb, btn_xs[0] + 24, 230, "AUTO", 1, senjin.color.WHITE)
+    draw_centered(mut fb, btn_xs[0] + 24, 239, "[TAB]", 1, col_gold())
+
+    // [SPC] WAIT button
+    let hov1 = s.hover_btn == 1
+    senjin.render2d.fill_rect(mut fb, btn_xs[1], 228, 48, 20, if hov1 { senjin.color.rgb(42, 66, 98) } else { senjin.color.rgb(24, 34, 52) })
+    senjin.render2d.draw_rect(mut fb, btn_xs[1], 228, 48, 20, senjin.color.rgb(112, 178, 238))
+    draw_centered(mut fb, btn_xs[1] + 24, 230, "WAIT", 1, senjin.color.WHITE)
+    draw_centered(mut fb, btn_xs[1] + 24, 239, "[SPC]", 1, senjin.color.rgb(142, 208, 255))
+
+    // [1], [2], [3] Patron Prayer Buttons with live charge bars!
+    let p_col = achra.builds.patron_color(p)
+    let ps: u32 = 0
+    while ps < 3 {
+        let bx = btn_xs[(2 + ps).to_u64()]
+        let def = achra.builds.prayer_def(p, ps)
+        let chg = s.prayer_chg[ps.to_u64()]
+        let ready = chg >= def.cost
+        let hov = s.hover_btn == (2 + ps).to_i32()
+        let fill_r = senjin.math.clamp_f32(chg.to_f32() / def.cost.to_f32(), 0.0, 1.0)
+
+        senjin.render2d.fill_rect(mut fb, bx, 228, 48, 20, senjin.color.rgb(18, 16, 24))
+        let fill_c = if ready { p_col.scale_rgb(0.68) } else { p_col.scale_rgb(0.28) }
+        senjin.render2d.fill_rect(mut fb, bx + 1, 229, (46.0 * fill_r).round().to_i32(), 18, fill_c)
+        let bdr = if ready { senjin.color.GOLD } else if hov { col_bone() } else { col_gold_dim() }
+        senjin.render2d.draw_rect(mut fb, bx, 228, 48, 20, bdr)
+        draw_centered(mut fb, bx + 24, 230, achra.builds.prayer_name(p, ps), 1, if ready { senjin.color.WHITE } else { col_bone() })
+        let sub = if ready { "[${ps + 1}] RDY" } else { "[${ps + 1}] $chg/${def.cost}" }
+        draw_centered(mut fb, bx + 24, 239, sub, 1, if ready { senjin.color.GOLD } else { col_muted() })
+        ps += 1
+    }
+
+    // Compact 2-line Combat Proc Log
+    if !s.log.is_empty() {
+        let last = s.log.len() - 1
+        if last >= 1 {
+            senjin.font.draw_text(mut fb, 114, 250, s.log[last - 1], 1, col_muted())
+        }
+        senjin.font.draw_text(mut fb, 114, 258, s.log[last], 1, senjin.color.rgb(246, 214, 128))
+    }
+
+    // === RIGHT PANEL: FLOOR, PATRON TRIGGERS & POE2 INSPECTOR ===
+    achra.sprites.draw_gothic_panel(mut fb, 373, 3, 104, 264, col_panel(), col_gold_dim())
+    draw_centered(mut fb, 425, 8, "FLOOR ${s.floor} / ${achra.sim.MAX_FLOOR}", 1, col_gold())
+    draw_centered(mut fb, 425, 18, achra.sim.biome_name(s.floor), 1, col_bone())
+    senjin.font.draw_text(mut fb, 378, 30, "TRN ${s.turn}  FOES ${s.alive_enemies()}", 1, col_muted())
+
+    // Patron Prayer Charge Key Reference
+    senjin.render2d.fill_rect(mut fb, 378, 41, 94, 1, col_gold_dim())
+    senjin.font.draw_text(mut fb, 378, 45, "PATRON: ${achra.builds.patron_name(p)}", 1, p_col)
+    let ps2: u32 = 0
+    while ps2 < 3 {
+        let def = achra.builds.prayer_def(p, ps2)
+        let chg = s.prayer_chg[ps2.to_u64()]
+        let trig = achra.builds.trigger_short(def.trigger)
+        let y = 56 + ps2.to_i32() * 11
+        let c_txt = if chg >= def.cost { senjin.color.GOLD } else { col_bone() }
+        senjin.font.draw_text(mut fb, 378, y, "${ps2 + 1}:${achra.builds.prayer_name(p, ps2)}", 1, c_txt)
+        let tw = senjin.font.measure_text_width(trig, 1)
+        senjin.font.draw_text(mut fb, 472 - tw, y, "$trig", 1, p_col)
+        ps2 += 1
+    }
+
+    // PoE2 Inspector Card (Hovered Unit / Hovered Prayer / Controls)
+    senjin.render2d.fill_rect(mut fb, 378, 92, 94, 1, col_gold_dim())
+    senjin.font.draw_text(mut fb, 378, 96, "INSPECT", 1, col_gold())
+
+    if s.hover_unit >= 0 && s.hover_unit.to_u64() < s.units.len() {
+        let u = s.units[s.hover_unit.to_u64()]
+        let title_c = if u.is_ally { senjin.color.rgb(104, 242, 168) } else if !(u.elite is achra.sim.EliteMod.None) { senjin.color.GOLD } else { col_crimson() }
+        senjin.font.draw_text(mut fb, 378, 108, "${achra.sim.elite_prefix(u.elite)}${achra.sim.unit_name(u.kind)}", 1, title_c)
+        senjin.font.draw_text(mut fb, 378, 120, "HP ${u.hp}/${u.max_hp}", 1, col_bone())
+        senjin.font.draw_text(mut fb, 378, 130, "ATK ${u.atk}  ARM ${u.armor}", 1, col_bone())
+        senjin.font.draw_text(mut fb, 378, 140, "RNG ${achra.sim.unit_range(u.kind)}", 1, col_muted())
+        let iy: i32 = 154
+        if u.burn > 0 { senjin.font.draw_text(mut fb, 378, iy, "BURN ${u.burn}", 1, senjin.color.rgb(255, 134, 42)); iy += 10 }
+        if u.bleed > 0 { senjin.font.draw_text(mut fb, 378, iy, "BLEED ${u.bleed}", 1, col_crimson()); iy += 10 }
+        if u.condemn > 0 { senjin.font.draw_text(mut fb, 378, iy, "CONDEMN ${u.condemn}", 1, senjin.color.GOLD); iy += 10 }
+        if u.stun > 0 { senjin.font.draw_text(mut fb, 378, iy, "STUNNED ${u.stun}", 1, senjin.color.CYAN); iy += 10 }
+        if u.telegraph > 0 { senjin.font.draw_text(mut fb, 378, iy, "! SLAM NEXT !", 1, senjin.color.rgb(255, 76, 76)) }
+    } else if s.hover_btn >= 2 && s.hover_btn <= 4 {
+        let slot = (s.hover_btn - 2).to_u32()
+        senjin.font.draw_text(mut fb, 378, 108, achra.builds.prayer_name(p, slot), 1, p_col)
+        draw_wrapped_centered(mut fb, 425, 122, 15, 10, achra.builds.prayer_desc(p, slot), col_bone())
+    } else {
+        senjin.font.draw_text(mut fb, 378, 108, "TAB: AUTO STEP", 1, col_gold())
+        senjin.font.draw_text(mut fb, 378, 119, "HOLD TAB: FAST", 1, col_bone())
+        senjin.font.draw_text(mut fb, 378, 130, "SPC/RMB: WAIT", 1, senjin.color.rgb(142, 208, 255))
+        senjin.font.draw_text(mut fb, 378, 141, "WASD/LMB: MOVE", 1, col_bone())
+        senjin.font.draw_text(mut fb, 378, 152, "1/2/3: PRAYERS", 1, p_col)
+        senjin.font.draw_text(mut fb, 378, 163, "R: NEW BUILD", 1, col_muted())
+        if s.rift_open {
+            senjin.font.draw_text(mut fb, 378, 182, "RIFT OPEN!", 1, senjin.color.GOLD)
+            senjin.font.draw_text(mut fb, 378, 193, "STEP IN GATE", 1, col_bone())
+        }
+    }
+}
+
+priv fn render_reward_overlay(s: achra.sim.AchraState, mut fb: senjin.framebuffer.Framebuffer) {
+    senjin.render2d.fill_rect(mut fb, 0, 0, fb.width.to_i32(), fb.height.to_i32(), senjin.color.rgba(6, 5, 10, 178))
+    achra.sprites.draw_gothic_panel(mut fb, 14, 24, 452, 212, col_panel(), col_gold())
+    draw_centered(mut fb, 240, 34, "SANCTUARY ALTAR - FLOOR ${s.floor} CLEARED", 1, col_gold())
+    draw_centered(mut fb, 240, 48, "CHOOSE 1 PASSIVE TO EVOLVE YOUR BUILD (+35% LIFE RESTORED)", 1, col_bone())
+
+    let i: u32 = 0
+    while i < 3 && i.to_u64() < s.reward_passives.len() {
+        let pid = s.reward_passives[i.to_u64()]
+        let cx = 24 + i.to_i32() * 148
+        let cy: i32 = 72
+        let hov = s.reward_hover == i.to_i32()
+        let acc = achra.builds.passive_color(pid)
+        let bg = if hov { senjin.color.rgb(44, 34, 42) } else { senjin.color.rgb(18, 16, 26) }
+        achra.sprites.draw_gothic_panel(mut fb, cx, cy, 136, 126, bg, if hov { senjin.color.GOLD } else { acc })
+
+        draw_centered(mut fb, cx + 68, cy + 12, "[${i + 1}]", 1, senjin.color.GOLD)
+        draw_centered(mut fb, cx + 68, cy + 28, achra.builds.passive_name(pid), 1, acc)
+        let cur_r = s.passive_rank(pid)
+        draw_centered(mut fb, cx + 68, cy + 42, "RANK $cur_r -> ${cur_r + 1}", 1, col_muted())
+
+        // Word-wrapped centered description inside the 136px card
+        let desc = achra.builds.passive_desc(pid)
+        draw_wrapped_centered(mut fb, cx + 68, cy + 62, 20, 11, desc, col_bone())
+        draw_centered(mut fb, cx + 68, cy + 108, "CLICK OR PRESS ${i + 1}", 1, if hov { senjin.color.WHITE } else { col_gold_dim() })
+        i += 1
+    }
+}
+
+priv fn render_end_overlay(s: achra.sim.AchraState, mut fb: senjin.framebuffer.Framebuffer) {
+    senjin.render2d.fill_rect(mut fb, 0, 0, fb.width.to_i32(), fb.height.to_i32(), senjin.color.rgba(6, 5, 10, 175))
+    let win = s.phase is achra.sim.ScreenPhase.Victory
+    let accent = if win { senjin.color.GOLD } else { col_crimson() }
+    achra.sprites.draw_gothic_panel(mut fb, 110, 68, 260, 134, col_panel(), accent)
+    draw_centered(mut fb, 240, 82, if win { "CYCLE CONQUERED!" } else { "SLAIN IN THE ASH" }, 2, accent)
+    draw_centered(mut fb, 240, 106, "${achra.builds.bloodline_name(s.bloodline())} ${achra.builds.calling_name(s.calling())} OF ${achra.builds.patron_name(s.patron())}", 1, col_bone())
+    draw_centered(mut fb, 240, 124, "FLOOR ${s.floor}/7   TURNS ${s.turn}   KILLS ${s.kills}", 1, senjin.color.GOLD)
+    draw_centered(mut fb, 240, 140, if win { "MALAKAR, VOICE OF THE FIRST SIN, HAS FALLEN" } else { "FORGE A NEW BUILD AND DESCEND AGAIN" }, 1, col_muted())
+
+    let hov = s.mouse_x >= 176 && s.mouse_x < 304 && s.mouse_y >= 166 && s.mouse_y < 190
+    achra.sprites.draw_gothic_panel(mut fb, 176, 166, 128, 24, if hov { senjin.color.rgb(112, 34, 42) } else { senjin.color.rgb(42, 30, 38) }, accent)
+    draw_centered(mut fb, 240, 174, "NEW BUILD [R]", 1, senjin.color.WHITE)
+}

@@ -1,6 +1,7 @@
 # Senjin
 
-A handmade 2D, HD-2D, and Isometric 2.5D game engine written from scratch in the [Blood](https://github.com/anomalyco/blood) programming language, alongside two playable demos:
+A handmade 2D, HD-2D, and Isometric 2.5D game engine written from scratch in the [Blood](https://github.com/anomalyco/blood) programming language, alongside three playable demos:
+- **Senjin: Path of Ash (`achra.main`)** — Path of Achra-inspired tactical build roguelite with Path of Exile 2 dark-gothic pixel-art vibes, 3-choice pre-run builds (Bloodline × Calling × Patron), keyword trigger chains (`ON WAIT`, `ON STEP`, `ON ATTACK`, `ON HIT`, `ON KILL`), and 1-button `Tab`/`Space` + mouse/keyboard play.
 - **Senjin: Crypt of the Ember King (`arpg.main`)** — Isometric Action RPG with full mouse + WASD controls, dynamic dungeon torchlight, loot, skills, and a boss encounter.
 - **Senjin: Ashes of the Shrine (`demo.main`)** — Octopath Traveler-style HD-2D diorama with Bullet Heaven / Survivors gameplay.
 
@@ -37,6 +38,15 @@ senjin/
 │   └── src/
 │       ├── platform.blood     # `Display` service with `Display.Sdl3` and `Display.Headless` layers
 │       └── platform_tests.blood
+├── achra/                     # `senjin-achra` — Tactical Build Roguelite ("Path of Ash")
+│   ├── package.blood
+│   └── src/
+│       ├── sprites.blood      # Dark-gothic PoE2-inspired pixel art & ornate gold UI frames
+│       ├── builds.blood       # 4 Bloodlines x 4 Callings x 4 Patrons (64 builds), 12 Passives, 12 Relics
+│       ├── sim.blood          # Keyword trigger engine, 7 floors, Elites, Boss Malakar, 1-button auto-tick
+│       ├── ui.blood           # Pre-run 3-choice draft, battle HUD, PoE2 hover inspector, Sanctuary Altar
+│       ├── main.blood         # Live SDL3 loop + `--headless` and `--dump-ppm` modes
+│       └── achra_tests.blood
 ├── arpg/                      # `senjin-arpg` — Isometric ARPG ("Crypt of the Ember King")
 │   ├── package.blood
 │   └── src/
@@ -53,6 +63,16 @@ senjin/
         ├── main.blood         # Live SDL3 loop + `--headless` and `--dump-ppm` modes
         └── demo_tests.blood
 ```
+
+## Tactical Build Roguelite Controls (`achra.main`)
+
+- **Pre-Run Build Draft**: Click cards (or `WASD` / Arrows) to pick **Bloodline**, **Calling**, and **Patron**, then click **DESCEND** (`Enter` / `Space`)
+- **`Tab`** (tap or hold) or **`[TAB] AUTO`** button: Auto-play 1 tick (dodges telegraphed slams, attacks in range, advances toward enemies/relics/rift gate)
+- **`Space` / Right-Click / Click Self**: **Wait 1 tick** (fires `ON WAIT` triggers — e.g. Monolith Slam, Storm Conduit, Vokh 2×)
+- **`W` / `A` / `S` / `D`**, **Arrows**, **`Q` / `E`** (diagonals), or **Left-Click Tile**: Manual tactical movement, bump-attack, or ranged targeting
+- **`1` / `2` / `3`** (or click Prayer buttons): Invoke charged **Patron Prayers**
+- **Hover** enemies, allies, or Prayers for live PoE2-style stat/status tooltips
+- **`R`** / **`Esc`**: Forge new build / Quit
 
 ## Isometric ARPG Controls (`arpg.main`)
 
@@ -87,6 +107,9 @@ blood test
 # Type-check and lint the entire workspace
 blood check && blood lint
 
+# Run the Path of Ash tactical build roguelite
+blood run achra.main
+
 # Run the Isometric ARPG demo
 blood run arpg.main
 
@@ -94,6 +117,7 @@ blood run arpg.main
 blood run demo.main
 
 # Build optimized native binaries
+blood build achra.main -o ./build/senjin-achra
 blood build arpg.main -o ./build/senjin-arpg
 blood build demo.main -o ./build/senjin-demo
 

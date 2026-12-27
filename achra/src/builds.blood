@@ -1,0 +1,463 @@
+namespace achra.builds
+
+/// Pre-run Choice 1: Bloodline (Faction / Culture)
+@derive(Copy, Eq, Show)
+pub enum Bloodline {
+    OghamReaver
+    VaalAshborn
+    KaruiMonolith
+    EzomyteNecro
+}
+
+/// Pre-run Choice 2: Calling (Class / Combat Engine)
+@derive(Copy, Eq, Show)
+pub enum Calling {
+    Templar
+    Stormweaver
+    Bloodhunter
+    Plaguecaller
+}
+
+/// Pre-run Choice 3: Patron (God / 3 Prayers + Global Aura)
+@derive(Copy, Eq, Show)
+pub enum Patron {
+    Solaris
+    Morrigan
+    Vokh
+    Aetheris
+}
+
+/// Trigger keyword that charges a Prayer or fires a passive.
+@derive(Copy, Eq, Show)
+pub enum TriggerKind {
+    OnStep
+    OnWait
+    OnAttack
+    OnHitTaken
+    OnKill
+}
+
+/// Stackable build-defining passive skills drafted between floors.
+@derive(Copy, Eq, Show)
+pub enum PassiveId {
+    ConductiveBlood
+    PyreStillness
+    MartyrsThorns
+    BlightedCorpses
+    ExecutionersZeal
+    WardensAegis
+    VampiricArc
+    SeismicStep
+    AshenNova
+    BoneCarapace
+    BreachTempo
+    SanguineTide
+}
+
+/// PoE2-style relic equipment slots & rarities.
+@derive(Copy, Eq, Show)
+pub enum RelicSlot {
+    Weapon
+    Armor
+    Talisman
+}
+
+@derive(Copy, Eq, Show)
+pub enum RelicId {
+    None
+    RedbladeEdge
+    CinderCenser
+    IronOathMaul
+    GravewardenStaff
+    PlateOfStillness
+    ShroudOfAsh
+    BloodforgedMail
+    StormcallerVest
+    EyeOfTheBreach
+    HollowIdol
+    VokhsPendulum
+    SolarSignet
+}
+
+pub fn bloodline_from_idx(i: u32) -> Bloodline {
+    match i % 4 {
+        0 => Bloodline.OghamReaver,
+        1 => Bloodline.VaalAshborn,
+        2 => Bloodline.KaruiMonolith,
+        _ => Bloodline.EzomyteNecro,
+    }
+}
+
+pub fn calling_from_idx(i: u32) -> Calling {
+    match i % 4 {
+        0 => Calling.Templar,
+        1 => Calling.Stormweaver,
+        2 => Calling.Bloodhunter,
+        _ => Calling.Plaguecaller,
+    }
+}
+
+pub fn patron_from_idx(i: u32) -> Patron {
+    match i % 4 {
+        0 => Patron.Solaris,
+        1 => Patron.Morrigan,
+        2 => Patron.Vokh,
+        _ => Patron.Aetheris,
+    }
+}
+
+pub fn bloodline_name(b: Bloodline) -> str {
+    match b {
+        Bloodline.OghamReaver => "OGHAM REAVER",
+        Bloodline.VaalAshborn => "VAAL ASHBORN",
+        Bloodline.KaruiMonolith => "KARUI MONOLITH",
+        Bloodline.EzomyteNecro => "EZOMYTE NECRO",
+    }
+}
+
+pub fn bloodline_tag(b: Bloodline) -> str {
+    match b {
+        Bloodline.OghamReaver => "KILL: +LUST & +7 HP",
+        Bloodline.VaalAshborn => "STEP/ATK: BURN AURA",
+        Bloodline.KaruiMonolith => "WAIT: +WARD & SLAM",
+        Bloodline.EzomyteNecro => "KILL: RAISE THRALL",
+    }
+}
+
+pub fn bloodline_desc(b: Bloodline) -> str {
+    match b {
+        Bloodline.OghamReaver => "HP 115 ARM 8. KILL: +7HP +2 LUST",
+        Bloodline.VaalAshborn => "HP 95 WIL 14. BURNS FOES NEARBY",
+        Bloodline.KaruiMonolith => "HP 120 ARM 16. WAIT: ARMOR SLAM",
+        Bloodline.EzomyteNecro => "HP 90 WIL 13. STARTS W/ THRALL",
+    }
+}
+
+pub fn bloodline_color(b: Bloodline) -> senjin.color.Color {
+    match b {
+        Bloodline.OghamReaver => senjin.color.rgb(228, 62, 74),
+        Bloodline.VaalAshborn => senjin.color.rgb(248, 128, 46),
+        Bloodline.KaruiMonolith => senjin.color.rgb(218, 184, 92),
+        Bloodline.EzomyteNecro => senjin.color.rgb(86, 224, 138),
+    }
+}
+
+pub fn bloodline_sprite(b: Bloodline) -> u32 {
+    match b {
+        Bloodline.OghamReaver => achra.sprites.SP_HERO_REAVER,
+        Bloodline.VaalAshborn => achra.sprites.SP_HERO_ASHBORN,
+        Bloodline.KaruiMonolith => achra.sprites.SP_HERO_MONOLITH,
+        Bloodline.EzomyteNecro => achra.sprites.SP_HERO_NECRO,
+    }
+}
+
+pub fn calling_name(c: Calling) -> str {
+    match c {
+        Calling.Templar => "TEMPLAR",
+        Calling.Stormweaver => "STORMWEAVER",
+        Calling.Bloodhunter => "BLOODHUNTER",
+        Calling.Plaguecaller => "PLAGUECALLER",
+    }
+}
+
+pub fn calling_tag(c: Calling) -> str {
+    match c {
+        Calling.Templar => "HIT: HOLY RETALIATE",
+        Calling.Stormweaver => "WAIT/STEP: CHAIN ARC",
+        Calling.Bloodhunter => "RANGE 4: BLEED VOLLEY",
+        Calling.Plaguecaller => "KILL: CORPSE BOOM",
+    }
+}
+
+pub fn calling_desc(c: Calling) -> str {
+    match c {
+        Calling.Templar => "RNG 1 +6 ARM. HIT: AOE CONDEMN",
+        Calling.Stormweaver => "RNG 3 +5 WIL. 2 STATIC=ARC x3",
+        Calling.Bloodhunter => "RNG 4 +5 DEX. ATK: +3 BLEED",
+        Calling.Plaguecaller => "RNG 3 +5 WIL. KILL: 45%HP BOOM",
+    }
+}
+
+pub fn calling_color(c: Calling) -> senjin.color.Color {
+    match c {
+        Calling.Templar => senjin.color.rgb(244, 206, 98),
+        Calling.Stormweaver => senjin.color.rgb(98, 184, 255),
+        Calling.Bloodhunter => senjin.color.rgb(232, 54, 78),
+        Calling.Plaguecaller => senjin.color.rgb(168, 92, 242),
+    }
+}
+
+pub fn calling_range(c: Calling) -> i32 {
+    match c {
+        Calling.Templar => 1,
+        Calling.Stormweaver => 3,
+        Calling.Bloodhunter => 4,
+        Calling.Plaguecaller => 3,
+    }
+}
+
+pub fn patron_name(p: Patron) -> str {
+    match p {
+        Patron.Solaris => "SOLARIS",
+        Patron.Morrigan => "MORRIGAN",
+        Patron.Vokh => "VOKH",
+        Patron.Aetheris => "AETHERIS",
+    }
+}
+
+pub fn patron_title(p: Patron) -> str {
+    match p {
+        Patron.Solaris => "CINDER CROWN",
+        Patron.Morrigan => "HOLLOW MOTHER",
+        Patron.Vokh => "IRON STILLNESS",
+        Patron.Aetheris => "BREACH WEAVER",
+    }
+}
+
+pub fn patron_tag(p: Patron) -> str {
+    match p {
+        Patron.Solaris => "FIRE + ZEAL SMITE",
+        Patron.Morrigan => "SUMMONS + LIFE DRAIN",
+        Patron.Vokh => "WAIT TRIGGERS 2X!",
+        Patron.Aetheris => "STEP SPARKS + BLINK",
+    }
+}
+
+pub fn patron_desc(p: Patron) -> str {
+    match p {
+        Patron.Solaris => "HITS BURN. SMITE/PYRE/AEGIS",
+        Patron.Morrigan => "WAIT HEALS ARMY. RAISE/HARVEST",
+        Patron.Vokh => "WAIT 2X +2 POISE. BASTION/CRUSH",
+        Patron.Aetheris => "STEP: ARC SPARK. BLINK/FREEZE",
+    }
+}
+
+pub fn patron_color(p: Patron) -> senjin.color.Color {
+    match p {
+        Patron.Solaris => senjin.color.rgb(255, 162, 58),
+        Patron.Morrigan => senjin.color.rgb(104, 232, 148),
+        Patron.Vokh => senjin.color.rgb(212, 198, 152),
+        Patron.Aetheris => senjin.color.rgb(186, 108, 255),
+    }
+}
+
+/// Prayer metadata (name, short code, trigger keyword, charge cost)
+@derive(Copy, Show)
+pub struct PrayerDef {
+    pub trigger: TriggerKind
+    pub cost: u32
+}
+
+pub fn prayer_def(p: Patron, slot: u32) -> PrayerDef {
+    match p {
+        Patron.Solaris => match slot {
+            0 => PrayerDef { trigger: TriggerKind.OnAttack, cost: 3 },
+            1 => PrayerDef { trigger: TriggerKind.OnKill, cost: 3 },
+            _ => PrayerDef { trigger: TriggerKind.OnHitTaken, cost: 3 },
+        },
+        Patron.Morrigan => match slot {
+            0 => PrayerDef { trigger: TriggerKind.OnWait, cost: 2 },
+            1 => PrayerDef { trigger: TriggerKind.OnKill, cost: 3 },
+            _ => PrayerDef { trigger: TriggerKind.OnStep, cost: 5 },
+        },
+        Patron.Vokh => match slot {
+            0 => PrayerDef { trigger: TriggerKind.OnWait, cost: 2 },
+            1 => PrayerDef { trigger: TriggerKind.OnHitTaken, cost: 3 },
+            _ => PrayerDef { trigger: TriggerKind.OnWait, cost: 4 },
+        },
+        Patron.Aetheris => match slot {
+            0 => PrayerDef { trigger: TriggerKind.OnStep, cost: 4 },
+            1 => PrayerDef { trigger: TriggerKind.OnAttack, cost: 3 },
+            _ => PrayerDef { trigger: TriggerKind.OnKill, cost: 4 },
+        },
+    }
+}
+
+pub fn prayer_name(p: Patron, slot: u32) -> str {
+    match p {
+        Patron.Solaris => match slot {
+            0 => "SMITE",
+            1 => "PYRE",
+            _ => "DAWN",
+        },
+        Patron.Morrigan => match slot {
+            0 => "LEGION",
+            1 => "HARVEST",
+            _ => "BLAST",
+        },
+        Patron.Vokh => match slot {
+            0 => "BASTION",
+            1 => "SHATTER",
+            _ => "WRATH",
+        },
+        Patron.Aetheris => match slot {
+            0 => "BLINK",
+            1 => "TEMPEST",
+            _ => "DILATE",
+        },
+    }
+}
+
+pub fn prayer_desc(p: Patron, slot: u32) -> str {
+    match p {
+        Patron.Solaris => match slot {
+            0 => "SUNBEAM STRONGEST FOE +6 BURN",
+            1 => "IGNITE RNG 2 RING + KNOCKBACK",
+            _ => "HEAL 45% LIFE & GAIN +28 WARD",
+        },
+        Patron.Morrigan => match slot {
+            0 => "SUMMON 2 BONE THRALLS NOW",
+            1 => "DRAIN LIFE FROM ALL FOES",
+            _ => "NECRO BLAST RNG 3 AROUND FOE",
+        },
+        Patron.Vokh => match slot {
+            0 => "+24 WARD & +4 POISE REFLECT",
+            1 => "SEISMIC STUN & ARMOR CRUSH",
+            _ => "3X ARMOR+POISE TO ALL FOES!",
+        },
+        Patron.Aetheris => match slot {
+            0 => "TELEPORT TO CASTER + SHOCK",
+            1 => "CHAIN LIGHTNING 4 RANDOM FOES",
+            _ => "FREEZE ALL FOES FOR 3 TICKS!",
+        },
+    }
+}
+
+pub fn trigger_short(t: TriggerKind) -> str {
+    match t {
+        TriggerKind.OnStep => "STEP",
+        TriggerKind.OnWait => "WAIT",
+        TriggerKind.OnAttack => "ATK",
+        TriggerKind.OnHitTaken => "HIT",
+        TriggerKind.OnKill => "KILL",
+    }
+}
+
+pub fn passive_from_idx(i: u32) -> PassiveId {
+    match i % 12 {
+        0 => PassiveId.ConductiveBlood,
+        1 => PassiveId.PyreStillness,
+        2 => PassiveId.MartyrsThorns,
+        3 => PassiveId.BlightedCorpses,
+        4 => PassiveId.ExecutionersZeal,
+        5 => PassiveId.WardensAegis,
+        6 => PassiveId.VampiricArc,
+        7 => PassiveId.SeismicStep,
+        8 => PassiveId.AshenNova,
+        9 => PassiveId.BoneCarapace,
+        10 => PassiveId.BreachTempo,
+        _ => PassiveId.SanguineTide,
+    }
+}
+
+pub fn passive_name(p: PassiveId) -> str {
+    match p {
+        PassiveId.ConductiveBlood => "SHOCK BLOOD",
+        PassiveId.PyreStillness => "PYRE AURA",
+        PassiveId.MartyrsThorns => "MARTYR THORN",
+        PassiveId.BlightedCorpses => "BLIGHT WISP",
+        PassiveId.ExecutionersZeal => "EXECUTIONER",
+        PassiveId.WardensAegis => "WARDEN AEGIS",
+        PassiveId.VampiricArc => "VAMPIRIC ARC",
+        PassiveId.SeismicStep => "SEISMIC STEP",
+        PassiveId.AshenNova => "ASHEN NOVA",
+        PassiveId.BoneCarapace => "BONE SHIELD",
+        PassiveId.BreachTempo => "BREACH TEMPO",
+        PassiveId.SanguineTide => "BLOOD TIDE",
+    }
+}
+
+pub fn passive_desc(p: PassiveId) -> str {
+    match p {
+        PassiveId.ConductiveBlood => "ATK ON BLEED FOE -> ARC LIGHTNING",
+        PassiveId.PyreStillness => "ON WAIT: +3 BURN TO ALL FOES",
+        PassiveId.MartyrsThorns => "ON HIT: +6 HP, +2 POISE & THORNS",
+        PassiveId.BlightedCorpses => "ON KILL: SPAWN ARCANE WISP",
+        PassiveId.ExecutionersZeal => "+40% DMG VS FOES BELOW 50% HP",
+        PassiveId.WardensAegis => "+28 WARD EACH FLOOR & +5 ARMOR",
+        PassiveId.VampiricArc => "LIGHTNING & SPELLS HEAL 20% DMG",
+        PassiveId.SeismicStep => "ON STEP: CRUSH ADJACENT FOES",
+        PassiveId.AshenNova => "ON PRAYER: FIRE BLAST RNG 2",
+        PassiveId.BoneCarapace => "+22 MAX HP & +3 ARM PER SUMMON",
+        PassiveId.BreachTempo => "ON STEP: +1 STATIC & +1 ZEAL",
+        PassiveId.SanguineTide => "ON WAIT: +3 BLEED NEARBY & +5HP",
+    }
+}
+
+pub fn passive_color(p: PassiveId) -> senjin.color.Color {
+    match p {
+        PassiveId.ConductiveBlood => senjin.color.rgb(122, 206, 255),
+        PassiveId.PyreStillness => senjin.color.rgb(255, 132, 48),
+        PassiveId.MartyrsThorns => senjin.color.rgb(232, 198, 92),
+        PassiveId.BlightedCorpses => senjin.color.rgb(98, 236, 148),
+        PassiveId.ExecutionersZeal => senjin.color.rgb(238, 62, 74),
+        PassiveId.WardensAegis => senjin.color.rgb(186, 196, 224),
+        PassiveId.VampiricArc => senjin.color.rgb(198, 108, 255),
+        PassiveId.SeismicStep => senjin.color.rgb(218, 168, 78),
+        PassiveId.AshenNova => senjin.color.rgb(255, 166, 62),
+        PassiveId.BoneCarapace => senjin.color.rgb(214, 212, 194),
+        PassiveId.BreachTempo => senjin.color.rgb(168, 126, 255),
+        PassiveId.SanguineTide => senjin.color.rgb(228, 48, 68),
+    }
+}
+
+pub fn relic_from_idx(i: u32) -> RelicId {
+    match i % 12 {
+        0 => RelicId.RedbladeEdge,
+        1 => RelicId.CinderCenser,
+        2 => RelicId.IronOathMaul,
+        3 => RelicId.GravewardenStaff,
+        4 => RelicId.PlateOfStillness,
+        5 => RelicId.ShroudOfAsh,
+        6 => RelicId.BloodforgedMail,
+        7 => RelicId.StormcallerVest,
+        8 => RelicId.EyeOfTheBreach,
+        9 => RelicId.HollowIdol,
+        10 => RelicId.VokhsPendulum,
+        _ => RelicId.SolarSignet,
+    }
+}
+
+pub fn relic_slot(r: RelicId) -> RelicSlot {
+    match r {
+        RelicId.RedbladeEdge | RelicId.CinderCenser | RelicId.IronOathMaul | RelicId.GravewardenStaff => RelicSlot.Weapon,
+        RelicId.PlateOfStillness | RelicId.ShroudOfAsh | RelicId.BloodforgedMail | RelicId.StormcallerVest => RelicSlot.Armor,
+        _ => RelicSlot.Talisman,
+    }
+}
+
+pub fn relic_name(r: RelicId) -> str {
+    match r {
+        RelicId.None => "EMPTY",
+        RelicId.RedbladeEdge => "REDBLADE EDGE",
+        RelicId.CinderCenser => "CINDER CENSER",
+        RelicId.IronOathMaul => "IRON OATH MAUL",
+        RelicId.GravewardenStaff => "GRAVEWARD STAFF",
+        RelicId.PlateOfStillness => "STILLNESS PLATE",
+        RelicId.ShroudOfAsh => "SHROUD OF ASH",
+        RelicId.BloodforgedMail => "BLOODFORGED MAIL",
+        RelicId.StormcallerVest => "STORM VESTMENTS",
+        RelicId.EyeOfTheBreach => "BREACH EYE",
+        RelicId.HollowIdol => "HOLLOW IDOL",
+        RelicId.VokhsPendulum => "VOKH PENDULUM",
+        RelicId.SolarSignet => "SOLAR SIGNET",
+    }
+}
+
+pub fn relic_desc(r: RelicId) -> str {
+    match r {
+        RelicId.None => "NO RELIC EQUIPPED",
+        RelicId.RedbladeEdge => "+8 ATK, ATK:+3 BLEED",
+        RelicId.CinderCenser => "+8 WIL, ATK:+4 BURN",
+        RelicId.IronOathMaul => "+10 ATK +6 ARM",
+        RelicId.GravewardenStaff => "+8 WIL, WAIT:HEAL ARMY",
+        RelicId.PlateOfStillness => "+12 ARM, WAIT:+6 WARD",
+        RelicId.ShroudOfAsh => "+6 ARM, HIT:BURN FOE",
+        RelicId.BloodforgedMail => "+28 HP, KILL:+5 HP",
+        RelicId.StormcallerVest => "+8 WIL, STEP:+1 STATIC",
+        RelicId.EyeOfTheBreach => "+25% CRIT, STEP:SPARK",
+        RelicId.HollowIdol => "+1 MAX SUMMON +12 WIL",
+        RelicId.VokhsPendulum => "WAIT:+3 POISE & +1 CHG",
+        RelicId.SolarSignet => "PRAY:+15 WARD & +3 ZEAL",
+    }
+}

@@ -1,0 +1,9 @@
+Package {
+    name: "senjin-achra"
+    version: "0.1.0"
+    entry: "achra.main"
+    deps: [
+        Dep { name: "senjin" }
+        Dep { name: "senjin.platform", allow_ffi: true }
+    ]
+}
